@@ -19,9 +19,12 @@ You need:
 This repository is the marketplace. In Claude Code:
 
 ```
-/plugin marketplace add <path to this folder, or the repository's URL>
+/plugin marketplace add weijie-ng/story-shorts
 /plugin install story-shorts@story-shorts
 ```
+
+To work from a local clone instead, give `/plugin marketplace add` the clone's folder path in place of
+`weijie-ng/story-shorts`.
 
 Install at **user** scope: choose it when `/plugin install` asks, or run
 `claude plugin install story-shorts@story-shorts --scope user` in a terminal. Project and local scope enable the
@@ -36,8 +39,8 @@ not a command in your own terminal. Start Claude Code in the folder where you wa
 run `story-shorts init my-film` (add `--with-example` for a small finished example film, `--title` to set the
 title); "start a new film" works too. `init` creates the `my-film` folder inside it.
 
-If you prefer a terminal, `uv tool install ./plugins/story-shorts` from a clone of this repository installs the same
-command for your shell (run `uv tool update-shell` once if the shell can't find it). That copy is for the commands
+If you prefer a terminal, `uv tool install ./plugins/story-shorts` from a clone of this repository
+(`git clone https://github.com/weijie-ng/story-shorts`) installs the same command for your shell (run `uv tool update-shell` once if the shell can't find it). That copy is for the commands
 that don't need the bundled Blender skills: `story-shorts blender run` scripts that import their `bx_*` helpers work
 only through the plugin.
 
