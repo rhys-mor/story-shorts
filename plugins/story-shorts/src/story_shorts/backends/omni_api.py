@@ -1,0 +1,168 @@
+"""Omni video on the Gemini API (Interactions API)."""
+import base64
+import io
+import json
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from story_shorts.backends import MAX_IMAGES, ROLES_R2V, ROLES_TWO
+from story_shorts.project import ProjectError
+
+API_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+FILES_URL = "https://generativelanguage.googleapis.com/v1beta/files"
+GENERATE_TIMEOUT_S = 1800
+DOWNLOAD_TIMEOUT_S = 600
+EDIT_REF_MAX_SIDE = 1536
+
+
+def _image_item(path, max_side=None):
+    """An input image as an RGB JPEG (q92), downscaled to fit `max_side` when given."""
+    from PIL import Image
+
+    buf = io.BytesIO()
+    with Image.open(path) as im:
+        im = im.convert("RGB")
+        if max_side:
+            im.thumbnail((max_side, max_side))
+        im.save(buf, "JPEG", quality=92)
+    return {"type": "image", "data": base64.b64encode(buf.getvalue()).decode(), "mime_type": "image/jpeg"}
+
+
+class OmniAPI:
+    """A VideoBackend on the Gemini API.
+
+    After each generate/edit, `last_id` is the interaction id (or None) and `billed` is the US$ the call cost when it
+    FAILED after the API reported usage (a reply without a usable video), else None. The caller records that spend."""
+
+    def __init__(self, api_key: str, model: str, prices: dict, aspect: str = "9:16"):
+        self.api_key = api_key
+        self.model = model
+        self.prices = prices
+        self.aspect = aspect
+        self.last_id = None
+        self.billed = None
+
+    # -- public interface -------------------------------------------------------------------
+
+    def generate(self, prompt, images, roles, res, duration, out):
+        images = list(images)
+        if len(images) > MAX_IMAGES:
+            raise ProjectError(f"Omni takes at most {MAX_IMAGES} images, got {len(images)}")
+        # the frames go whole; the references after them (every image, for ingredients) fit EDIT_REF_MAX_SIDE
+        frames = 0 if roles == ROLES_R2V else 2 if (roles or "").startswith(ROLES_TWO) else 1
+        items = [_image_item(p, max_side=None if i < frames else EDIT_REF_MAX_SIDE) for i, p in enumerate(images)]
+        items.append({"type": "text", "text": (roles + "\n\n" if roles else "") + prompt})
+        return self._request(items, {"type": "video", "aspect_ratio": self.aspect, "resolution": res,
+                                     "duration": f"{duration}s"}, Path(out))
+
+    def edit(self, clip, instruction, res, out, refs=(), duration_s=None, task=None):
+        refs = list(refs)
+        if len(refs) > MAX_IMAGES:
+            raise ProjectError(f"an Omni edit takes at most {MAX_IMAGES} reference images, got {len(refs)}")
+        data = base64.b64encode(Path(clip).read_bytes()).decode()
+        items = [{"type": "video", "data": data, "mime_type": "video/mp4"}]
+        items += [_image_item(p, max_side=EDIT_REF_MAX_SIDE) for p in refs]
+        items.append({"type": "text", "text": instruction})
+        fmt = {"type": "video", "aspect_ratio": self.aspect, "resolution": res}
+        if duration_s:
+            fmt["duration"] = f"{duration_s}s"
+        extra = {"generation_config": {"video_config": {"task": task}}} if task else {}
+        return self._request(items, fmt, Path(out), extra)
+
+    def recover(self, interaction_id, out) -> bool:
+        """Fetch a finished interaction and write its video, so a take is never paid for twice."""
+        req = urllib.request.Request(f"{API_URL}/{interaction_id}", method="GET", headers=self._headers())
+        try:
+            with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT_S) as r:
+                reply = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            print(f"Gemini API error {e.code}: {e.read().decode(errors='replace')[:3000]}")
+            return False
+        except (urllib.error.URLError, OSError) as e:
+            print(f"could not reach the Gemini API: {e}")
+            return False
+        except ValueError as e:
+            print(f"the Gemini API reply is not valid JSON: {e}")
+            return False
+        if not isinstance(reply, dict):
+            print("the Gemini API reply is not a JSON object")
+            return False
+        return self._write_video(reply, Path(out))
+
+    def cost(self, usage: dict) -> float:
+        p = self.prices
+        return (usage.get("total_input_tokens", 0) * p["omni_in_per_token"]
+                + usage.get("total_output_tokens", 0) * p["omni_out_per_token"]
+                + usage.get("total_thought_tokens", 0) * p["omni_think_per_token"])
+
+    # -- internals --------------------------------------------------------------------------
+
+    def _headers(self):
+        return {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
+
+    def _request(self, items, response_format, out, extra=None):
+        self.last_id = None
+        self.billed = None
+        body = {"model": self.model, "input": items, "response_format": response_format, **(extra or {})}
+        req = urllib.request.Request(API_URL, data=json.dumps(body).encode(), method="POST", headers=self._headers())
+        try:
+            with urllib.request.urlopen(req, timeout=GENERATE_TIMEOUT_S) as r:
+                reply = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            print(f"Gemini API error {e.code}: {e.read().decode(errors='replace')[:3000]}")
+            return None
+        except (urllib.error.URLError, OSError) as e:
+            print(f"could not reach the Gemini API: {e}")
+            return None
+        except ValueError as e:  # json.JSONDecodeError and bad UTF-8; the call may still have been billed
+            print(f"the Gemini API reply is not valid JSON: {e}")
+            return None
+        if not isinstance(reply, dict):
+            print("the Gemini API reply is not a JSON object")
+            return None
+        self.last_id = reply.get("id")
+        if self.last_id:
+            print(f"interaction id: {self.last_id}", flush=True)
+        usage = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
+        if not self._write_video(reply, out):
+            if usage:
+                self.billed = self.cost(usage)
+                print(f"this call was billed (US${self.billed:.3f}) but gave no video; "
+                      + (f"its interaction id is {self.last_id}" if self.last_id
+                         else "the reply had no interaction id, so it cannot be recovered"))
+            return None
+        return self.cost(usage)
+
+    def _write_video(self, reply, out: Path) -> bool:
+        # the video comes back in the "model_output" step (older replies: in "outputs")
+        try:
+            blocks = [c for s in reply.get("steps") or [] if s.get("type") == "model_output" for c in s.get("content") or []]
+            video = next((o for o in blocks + (reply.get("outputs") or []) if o.get("type") == "video"), None)
+        except (AttributeError, TypeError):
+            video = None
+        if not video:
+            print("no video in the reply:", json.dumps({k: v for k, v in reply.items() if k != "input"})[:3000])
+            return False
+        try:
+            if video.get("data"):
+                data = base64.b64decode(video["data"])
+            else:  # delivered as a file: .../files/<id>
+                fid = video["uri"].rstrip("/").split("/")[-1]
+                req = urllib.request.Request(f"{FILES_URL}/{fid}:download?alt=media",
+                                             headers={"x-goog-api-key": self.api_key})
+                with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT_S) as r:
+                    data = r.read()
+        except urllib.error.HTTPError as e:
+            print(f"video download failed: HTTP {e.code}")
+            return False
+        except (urllib.error.URLError, OSError, KeyError, ValueError, TypeError, AttributeError) as e:
+            print(f"video could not be read from the reply: {e!r}")
+            return False
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(data)
+        except OSError as e:
+            print(f"could not write {out}: {e}")
+            return False
+        return True

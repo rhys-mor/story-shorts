@@ -1,0 +1,78 @@
+"""Render a shot's value-coded clay pass. `story-shorts clay <shot>` runs this inside headless Blender:
+
+    blender -b <shot>.blend -P render_clay.py -- --out DIR --aspect 9:16 --res 720p --values clay-values.json [--ones]
+
+Writes DIR/clay_<local frame>.png for every drawing (odd local frames, on twos; every frame with --ones) and
+DIR/render.json ({"renderer", "lighting", "frame_start", "frame_end", "frames", "step"}). The shot's frame range is the
+scene's frame_start to frame_end; local frame 1 is frame_start. Exits 1 without rendering when an object that
+renders on any frame of the shot has no grey in the values file, or the values file has problems.
+"""
+import argparse
+import json
+import os
+import sys
+
+import bpy
+
+from story_shorts import clay_values
+from story_shorts.blender_lib import scene as clay_scene
+from story_shorts.project import ProjectError
+
+RENDERERS = {"BLENDER_WORKBENCH": "workbench", "BLENDER_EEVEE": "eevee"}
+
+
+def _fail(message: str) -> int:
+    print(f"error: {message}", file=sys.stderr, flush=True)
+    return 1
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="render_clay.py")
+    ap.add_argument("--out", required=True, help="folder for the drawings and render.json")
+    ap.add_argument("--aspect", required=True, choices=["9:16", "16:9"])
+    ap.add_argument("--res", required=True, choices=["360p", "720p"])
+    ap.add_argument("--values", required=True, help="the clay values file (03_blender/clay-values.json)")
+    ap.add_argument("--ones", action="store_true", help="render every frame instead of every second frame")
+    a = ap.parse_args(argv)
+
+    try:
+        spec = clay_values.load(a.values)
+    except ProjectError as e:
+        return _fail(str(e))
+    problems = clay_values.check_spec(spec)
+    if problems:
+        return _fail(f"{os.path.basename(a.values)}: " + "; ".join(problems))
+    scene = bpy.context.scene
+    if scene.camera is None:
+        return _fail(f"{bpy.data.filepath or 'the scene'} has no scene camera; set one before rendering clay")
+    start, end = scene.frame_start, scene.frame_end
+    if end < start:
+        return _fail(f"frame_end ({end}) is before frame_start ({start})")
+
+    clay_scene.setup_output(scene, a.aspect, a.res)
+    missing = clay_scene.apply_clay(scene, spec)
+    if missing:
+        return _fail(f"no clay grey for {len(missing)} object(s): {', '.join(missing)}. Add a rule for each to "
+                     f"{os.path.basename(a.values)}, or hide it from render if it should not be in the clay")
+
+    out = os.path.abspath(a.out)
+    os.makedirs(out, exist_ok=True)
+    step = 1 if a.ones else 2
+    for frame in range(start, end + 1, step):
+        local = frame - start + 1
+        scene.frame_set(frame)
+        scene.render.filepath = os.path.join(out, f"clay_{local:04d}.png")
+        bpy.ops.render.render(write_still=True)
+    info = {"renderer": RENDERERS.get(scene.render.engine, scene.render.engine.lower()),
+            "lighting": clay_values.lighting(spec), "frame_start": start, "frame_end": end,
+            "frames": end - start + 1, "step": step}
+    with open(os.path.join(out, "render.json"), "w", encoding="utf-8") as f:
+        json.dump(info, f, indent=2)
+    print(f"clay: {len(range(start, end + 1, step))} drawings, {info['renderer']}, {info['lighting']} lighting, "
+          f"in {out}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    sys.exit(main(args))

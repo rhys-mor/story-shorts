@@ -1,0 +1,154 @@
+import errno
+import json
+import multiprocessing
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from helpers_spend import record_many
+from story_shorts import spend
+from story_shorts.project import ProjectError, load_config
+from story_shorts.spend import (
+    estimate_edit,
+    estimate_images,
+    estimate_video,
+    format_estimate,
+    record,
+    total,
+)
+
+
+def test_record_appends_one_line_per_call(project):
+    record(project, "shot", "S01 T01", 0.138)
+    record(project, "refs", "hero", 0.13)
+    lines = (project / ".story-shorts/spend.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and json.loads(lines[0])["usd"] == 0.138
+    assert set(json.loads(lines[0])) == {"ts", "command", "item", "usd", "detail"}
+    assert total(project) == pytest.approx(0.268)
+
+
+def test_total_without_log(project):
+    assert total(project) == 0.0
+
+
+def test_concurrent_records_stay_valid(project):
+    def work():
+        for i in range(50):
+            record(project, "shot", f"item {i}", 0.01, detail="x" * 200)
+
+    threads = [threading.Thread(target=work) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    lines = (project / ".story-shorts/spend.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 100
+    for line in lines:
+        json.loads(line)
+
+
+def test_estimate_video(project):
+    cfg = load_config(project)
+    assert estimate_video(cfg, 6, "360p") == pytest.approx(0.138)
+    assert estimate_video(cfg, 123, "720p") == pytest.approx(8.61)
+
+
+def test_estimate_edit_uses_the_edit_price(project):
+    """Restyles and edits bill more per second than a generation: they have their own price."""
+    cfg = load_config(project)
+    assert estimate_edit(cfg, 5, "360p") == pytest.approx(5 * 0.036)
+    assert estimate_edit(cfg, 5, "720p") == pytest.approx(5 * 0.11)
+    with pytest.raises(ProjectError, match="Omni's top resolution is 720p"):
+        estimate_edit(cfg, 5, "1080p")
+
+
+def test_old_film_gets_the_edit_prices_from_the_defaults(project):
+    """A story-shorts.toml written before the edit prices existed still estimates edits at them."""
+    (project / "story-shorts.toml").write_text(
+        'title = "T"\n[prices]\nvideo_360p_per_s = 0.023\nvideo_720p_per_s = 0.07\n', encoding="utf-8")
+    cfg = load_config(project)
+    assert (cfg.prices["edit_360p_per_s"], cfg.prices["edit_720p_per_s"]) == (0.036, 0.11)
+    assert estimate_edit(cfg, 10, "360p") == pytest.approx(0.36)
+
+
+def test_template_toml_carries_every_default_price():
+    from story_shorts.project import DEFAULT_PRICES, tomllib
+
+    toml = Path(spend.__file__).parent / "templates" / "project" / "story-shorts.toml"
+    text = toml.read_text(encoding="utf-8").replace("{{title}}", '"T"').replace("{{slug}}", "t")
+    prices = tomllib.loads(text)["prices"]
+    for key in ("edit_360p_per_s", "edit_720p_per_s"):
+        assert prices[key] == DEFAULT_PRICES[key]
+
+
+def test_estimate_rejects_1080p(project):
+    with pytest.raises(ProjectError, match="Omni's top resolution is 720p"):
+        estimate_video(load_config(project), 6, "1080p")
+
+
+def test_estimate_images(project):
+    assert estimate_images(load_config(project), 3) == pytest.approx(3 * 0.13)
+
+
+def test_format_estimate():
+    s = format_estimate([("S01 360p 6s", 0.138), ("S02 720p 6s", 0.42)])
+    assert s.splitlines()[0].startswith("Estimate") and "US$0.56" in s
+
+
+def test_total_corrupt_line_raises(project):
+    record(project, "shot", "a", 0.1)
+    with open(project / ".story-shorts/spend.jsonl", "a", encoding="utf-8") as f:
+        f.write('{"ts": "x", "usd": 0.\n')
+    with pytest.raises(ProjectError, match="spend.jsonl line 2 is not valid JSON"):
+        total(project)
+
+
+def test_record_writes_lf_only(project):
+    record(project, "shot", "a", 0.1)
+    assert b"\r" not in (project / ".story-shorts/spend.jsonl").read_bytes()
+
+
+def test_concurrent_processes_stay_valid(project):
+    ctx = multiprocessing.get_context("spawn")
+    procs = [ctx.Process(target=record_many, args=(str(project), 50)) for _ in range(2)]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join(120)
+        assert p.exitcode == 0
+    lines = (project / ".story-shorts/spend.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 100
+    for line in lines:
+        json.loads(line)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="msvcrt is Windows-only")
+def test_lock_error_other_than_deadlock_propagates_without_looping(project, monkeypatch):
+    import msvcrt
+
+    calls = []
+
+    def boom(fd, mode, nbytes):
+        calls.append(1)
+        raise OSError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(msvcrt, "locking", boom)
+    with pytest.raises(OSError) as ei:
+        record(project, "shot", "a", 0.1)
+    assert ei.value.errno == errno.EACCES
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="msvcrt is Windows-only")
+def test_lock_deadline_raises_project_error(project, monkeypatch):
+    import msvcrt
+
+    def busy(fd, mode, nbytes):
+        raise OSError(errno.EDEADLOCK, "busy")
+
+    monkeypatch.setattr(msvcrt, "locking", busy)
+    monkeypatch.setattr(spend, "LOCK_TIMEOUT_S", 0)
+    with pytest.raises(ProjectError, match="could not lock .story-shorts/spend.lock for 60 s"):
+        record(project, "shot", "a", 0.1)

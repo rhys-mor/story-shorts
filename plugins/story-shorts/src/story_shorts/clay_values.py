@@ -1,0 +1,127 @@
+"""Clay values: the flat grey each object gets in a shot's clay pass.
+
+`03_blender/clay-values.json` maps object-name patterns to a role and a grey:
+
+    {"background": 0.85, "lighting": "studio", "rules": [{"match": "hero*", "role": "hero", "grey": 0.12}]}
+
+Patterns are fnmatch patterns, matched case-insensitively; the first matching rule wins. A grey is an element's
+base colour as pixel brightness, from 0 (black) to 1 (white): the composition skill's 0-100 scale divided by 100.
+`lighting` is optional:
+- "studio" (the default) lights the clay so form reads: each element is shaded around its base grey, lighter
+  where the key light hits it and darker in cavities and shadows, so its pixels are not exactly its grey.
+- "flat" renders unlit, so the grey set here is the grey in the pixels (handy for checking values).
+
+No bpy here: the CLI and the tests import this module outside Blender, and the Blender scripts import it inside.
+"""
+import fnmatch
+import json
+from pathlib import Path
+
+from story_shorts.project import ProjectError
+
+VALUES = "03_blender/clay-values.json"
+MIN_ROLE_GAP = 0.05  # roles closer than this cannot be told apart in the clay
+LIGHTINGS = ("studio", "flat")
+
+
+def load(path) -> dict:
+    """The values file as a dict; ProjectError when it is missing or not JSON."""
+    path = Path(path)
+    try:
+        spec = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ProjectError(
+            f"{path.name} not found ({path}); write it with a grey per role, for example "
+            '{"background": 0.85, "rules": [{"match": "hero*", "role": "hero", "grey": 0.12}]}'
+        ) from None
+    except json.JSONDecodeError as e:
+        raise ProjectError(f"{path.name} is not valid JSON: {e}") from None
+    if not isinstance(spec, dict):
+        raise ProjectError(f"{path.name} must be a JSON object with background and rules")
+    return spec
+
+
+def _rule(name: str, spec: dict) -> dict | None:
+    low = name.lower()
+    for rule in spec.get("rules", []):
+        if fnmatch.fnmatchcase(low, str(rule.get("match", "")).lower()):
+            return rule
+    return None
+
+
+def match(name: str, spec: dict) -> float | None:
+    """The grey of the first rule whose pattern matches `name` (case-insensitive), or None."""
+    rule = _rule(name, spec)
+    return None if rule is None else float(rule["grey"])
+
+
+def unmapped(names: list[str], spec: dict) -> list[str]:
+    """The names no rule matches, in the order given."""
+    return [n for n in names if match(n, spec) is None]
+
+
+def lighting(spec: dict) -> str:
+    """The clay lighting: "studio" (lit, the default) or "flat" (unlit)."""
+    return spec.get("lighting", "studio")
+
+
+def linear(grey: float) -> float:
+    """The scene-linear value that shows as `grey` under the Standard view transform (the sRGB curve)."""
+    return grey / 12.92 if grey <= 0.04045 else ((grey + 0.055) / 1.055) ** 2.4
+
+
+def _is_grey(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _fmt(grey: float) -> str:
+    return f"{grey:g}"
+
+
+def check_spec(spec: dict) -> list[str]:
+    """Problems with a values file, worded after the composition skill's clay-values reference; [] when fine.
+
+    Checks: a background grey; lighting "studio" or "flat" when given; each rule has match, role and grey; every
+    grey within 0-1; one grey per role; no two roles (the background counts as one) closer than MIN_ROLE_GAP.
+    Which elements touch is the layout's call (the skill's neighbour rule); this check cannot see it.
+    """
+    problems: list[str] = []
+    if spec.get("lighting", "studio") not in LIGHTINGS:
+        problems.append(f'lighting: {spec["lighting"]!r} is not valid; use "studio" (lit, the default) '
+                        'or "flat" (unlit, exact greys)')
+    greys: dict[str, float] = {}
+    background = spec.get("background")
+    if background is None:
+        problems.append("background: missing; set the grey of the ground behind every element (0 black, 1 white)")
+    elif not _is_grey(background):
+        problems.append(f"background: {background!r} is not a number; use a grey from 0 (black) to 1 (white)")
+    elif not 0 <= background <= 1:
+        problems.append(f"background: grey {_fmt(background)} is outside 0-1 (0 black, 1 white)")
+    else:
+        greys["background"] = float(background)
+    rules = spec.get("rules")
+    if not isinstance(rules, list):
+        return problems + ['rules: missing; list rules as {"match": "<name pattern>", "role": "<role>", "grey": 0.12}']
+    for i, rule in enumerate(rules, 1):
+        if not (isinstance(rule, dict) and isinstance(rule.get("match"), str) and isinstance(rule.get("role"), str)
+                and _is_grey(rule.get("grey"))):
+            problems.append(f"rule {i}: needs match (a name pattern), role and grey (0-1)")
+            continue
+        role, grey = rule["role"], float(rule["grey"])
+        if not 0 <= grey <= 1:
+            problems.append(f"rule {i} ({role}): grey {_fmt(grey)} is outside 0-1 (0 black, 1 white)")
+            continue
+        if role in greys and greys[role] != grey:
+            problems.append(f"role {role} has two greys ({_fmt(greys[role])} and {_fmt(grey)}); give each role one grey")
+            continue
+        greys.setdefault(role, grey)
+    roles = sorted(greys.items(), key=lambda kv: kv[1])
+    for (a, ga), (b, gb) in zip(roles, roles[1:]):
+        gap = round(gb - ga, 6)
+        if gap < MIN_ROLE_GAP:
+            problems.append(
+                f"roles {a} ({_fmt(ga)}) and {b} ({_fmt(gb)}) are {_fmt(gap)} apart; roles must differ by at least "
+                f"{_fmt(MIN_ROLE_GAP)} ({MIN_ROLE_GAP * 100:g} on the composition skill's 0-100 scale), or the clay "
+                "cannot tell them apart. Move one, or make them one role"
+            )
+    return problems

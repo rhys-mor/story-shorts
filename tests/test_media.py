@@ -1,0 +1,116 @@
+import subprocess
+
+import pytest
+from helpers import make_clip
+
+from story_shorts import media
+from story_shorts.project import ProjectError
+
+pytestmark = pytest.mark.ffmpeg
+
+
+def test_clip_frames_and_audio(tmp_path):
+    a = make_clip(tmp_path / "a.mp4", seconds=2.0)
+    b = make_clip(tmp_path / "b.mp4", seconds=2.0, audio=False)
+    assert media.clip_frames(a) == 48
+    assert media.has_audio(a) is True
+    assert media.has_audio(b) is False
+
+
+def test_cut_frame_matches_frame_at(tmp_path):
+    from PIL import Image
+
+    clip = make_clip(tmp_path / "a.mp4", seconds=3.0)
+    one = media.cut_frame(clip, 1.5, tmp_path / "one.png")
+    two = media.frame_at(clip, tmp_path / "two.png", 1.5 - 1 / 24)
+    assert Image.open(one).tobytes() == Image.open(two).tobytes()
+    assert media.cut_frame(clip, 0.0, tmp_path / "z.png").exists()
+
+
+def test_last_frame(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4", seconds=2.0)
+    out = media.last_frame(clip, tmp_path / "last.png")
+    assert out.stat().st_size > 0
+
+
+def test_last_frame_raises_when_nothing_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "", ""))
+    with pytest.raises(ProjectError, match="could not extract"):
+        media.last_frame(tmp_path / "a.mp4", tmp_path / "last.png")
+
+
+def test_ffmpeg_failure_is_project_error(tmp_path):
+    with pytest.raises(ProjectError, match="ffmpeg failed"):
+        media.frame_at(tmp_path / "missing.mp4", tmp_path / "o.png", 0.0)
+
+
+def test_missing_ffmpeg_is_one_line_error(tmp_path, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    with pytest.raises(ProjectError, match="ffmpeg not found on PATH"):
+        media.clip_frames(tmp_path / "a.mp4")
+
+
+def test_clip_frames_audio_only_is_project_error(tmp_path):
+    audio = tmp_path / "tone.m4a"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                    "-c:a", "aac", str(audio)], check=True, capture_output=True)
+    with pytest.raises(ProjectError, match="no video stream"):
+        media.clip_frames(audio)
+
+
+def test_clip_frames_non_media_file_is_project_error(tmp_path):
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"not a video")
+    with pytest.raises(ProjectError, match="ffprobe failed"):
+        media.clip_frames(bad)
+
+
+def test_make_clip_freeze_tail_lengthens_clip(tmp_path):
+    plain = make_clip(tmp_path / "a.mp4", seconds=2.0)
+    frozen = make_clip(tmp_path / "b.mp4", seconds=2.0, freeze_tail=1.0)
+    assert media.clip_frames(frozen) - media.clip_frames(plain) == 24
+
+
+@pytest.mark.ffmpeg
+def test_no_ffmpeg_or_ffprobe_call_inherits_stdin(film, monkeypatch, tmp_path):
+    import json
+    from pathlib import Path
+
+    from fakes import FakeReviewer
+    from story_shorts.check_clip import check_clip
+    from story_shorts.check_cuts import check_cuts
+    from story_shorts.cut import build_cut
+
+    (film / "04_prompts" / "shots.json").write_text(
+        json.dumps({"shots": [{"id": "S01", "scene": "A"}, {"id": "S02", "scene": "A"}]}), encoding="utf-8")
+    for sid in ("S01", "S02"):
+        (film / "04_prompts" / f"{sid}.md").write_text(
+            f"# {sid} · 1s · x\n\n## Prompt (1 words)\n\n```\nx\n```\n\n## Takes\n\n| Take | Res | Kept | Notes |\n"
+            "|---|---|---|---|\n| T01 | 360p | ✓ | trim 0.5s |\n", encoding="utf-8")
+        make_clip(film / "05_generations" / f"{sid}_T01_360p.mp4", seconds=1.0)
+
+    seen = []
+
+    class Spy(subprocess.Popen):
+        def __init__(self, args, *a, **k):
+            if Path(str(args[0])).stem in ("ffmpeg", "ffprobe"):
+                seen.append((" ".join(map(str, args[:4])), k.get("stdin")))
+            super().__init__(args, *a, **k)
+
+    monkeypatch.setattr(subprocess, "Popen", Spy)
+    clip = film / "05_generations" / "S01_T01_360p.mp4"
+    media.clip_frames(clip), media.has_audio(clip), media.clip_size(clip)
+    media.last_frame(clip, tmp_path / "last.png"), media.cut_frame(clip, 0.5, tmp_path / "cut.png")
+    check_clip(film, "S02", reviewer=FakeReviewer({"verdict": "keep", "score": 9, "summary": "ok", "issues": []}))
+    for smooth in (True, False):
+        out = build_cut(film, film / "06_edit" / f"s{int(smooth)}.mp4", smooth=smooth)
+    check_cuts(film, out, listen=True, reviewer=FakeReviewer({"shots": [], "overall": "ok"}))
+    assert len(seen) > 20
+    assert [c for c in seen if c[1] is None] == []
+
+
+def test_frame_size():
+    assert media.frame_size("9:16", "360p") == (360, 640)
+    assert media.frame_size("9:16", "720p") == (720, 1280)
+    assert media.frame_size("16:9", "360p") == (640, 360)
+    assert media.frame_size("16:9", "720p") == (1280, 720)

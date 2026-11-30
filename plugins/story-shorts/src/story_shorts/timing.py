@@ -1,0 +1,59 @@
+"""`story-shorts timing`: the recorded narration lengths to 01_story/timing.json (the shortest each shot can be).
+
+For each shot: every line's start_s (its offset) and end_s (offset + recorded length), and min_s, the whole
+seconds that fit the last line plus a short tail, never under 3. A shot over 15 s is warned about: split it."""
+import json
+import math
+from pathlib import Path
+
+from story_shorts.narrate import VO_DIR, _load_narration, line_hash
+from story_shorts.project import ProjectError, find_root
+
+TIMING_FILE = "01_story/timing.json"
+
+
+def shot_timings(narration: dict, takes: dict, *, tail_s: float = 0.5, min_s: int = 3, max_s: int = 15) -> dict:
+    shots: dict = {}
+    missing = []
+    for x in narration["lines"]:
+        t = takes.get(x["id"])
+        if not t or t.get("text_sha1") != line_hash(x):
+            missing.append(x["id"])
+            continue
+        start = float(x.get("offset_s", 0.0))
+        shots.setdefault(x.get("shot", ""), []).append(
+            {"id": x["id"], "start_s": round(start, 2), "end_s": round(start + t["dur_s"], 2)})
+    if missing:
+        raise ProjectError(f"no up-to-date recording for {', '.join(missing)}: run `story-shorts narrate` first")
+    out = {}
+    for shot, lines in shots.items():
+        need = max(min_s, math.ceil(max(x["end_s"] for x in lines) + tail_s))
+        out[shot] = {"lines": lines, "min_s": need}
+    return {"tail_s": tail_s, "shots": out}
+
+
+def run_timing(root, *, max_s: int = 15) -> Path:
+    root = Path(root)
+    narration = _load_narration(root)
+    takes_path = root / VO_DIR / "takes.json"
+    try:
+        takes = json.loads(takes_path.read_text(encoding="utf-8")) if takes_path.exists() else {}
+    except ValueError:
+        raise ProjectError(f"{VO_DIR}/takes.json is not valid JSON; fix or remove it") from None
+    result = shot_timings(narration, takes, max_s=max_s)
+    for shot, s in result["shots"].items():
+        if s["min_s"] > max_s:
+            print(f"warn  {shot}: needs {s['min_s']} s, more than {max_s} s: split the shot")
+    path = root / TIMING_FILE
+    path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {TIMING_FILE} ({len(result['shots'])} shots)")
+    return path
+
+
+def register(sub) -> None:
+    sub.add_parser("timing", help="Write 01_story/timing.json: the shortest each shot can be, from the recorded narration.")
+
+
+def run(args) -> int:
+    run_timing(find_root())
+    return 0

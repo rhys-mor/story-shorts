@@ -1,0 +1,535 @@
+"""Clay values, the clay render (fake and live Blender), whole-second media and clay approval."""
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+from helpers import make_clip
+from PIL import Image
+
+from story_shorts import blender as bl
+from story_shorts import clay, clay_values, media
+from story_shorts.approvals import approve
+from story_shorts.cli import main
+from story_shorts.project import ProjectError
+
+SPEC = {"background": 0.85, "rules": [
+    {"match": "hero_eye*", "role": "eyes", "grey": 0.02},
+    {"match": "hero*", "role": "hero", "grey": 0.12},
+    {"match": "rock*", "role": "rock", "grey": 0.45},
+    {"match": "boulder*", "role": "rock", "grey": 0.45},
+]}
+
+
+# ---------------------------------------------------------------- clay values
+
+def test_match_first_rule_wins():
+    assert clay_values.match("Hero_Eye.L", SPEC) == 0.02  # the earlier rule beats hero*
+    assert clay_values.match("HERO_Body", SPEC) == 0.12  # case-insensitive
+    assert clay_values.match("Boulder.001", SPEC) == 0.45
+    assert clay_values.match("Tree", SPEC) is None
+
+
+def test_unmapped_names():
+    assert clay_values.unmapped(["Hero_Body", "Tree", "rock_a", "Fence"], SPEC) == ["Tree", "Fence"]
+    assert clay_values.unmapped([], SPEC) == []
+
+
+def test_linear_grey():
+    assert clay_values.linear(0.0) == 0.0 and clay_values.linear(1.0) == pytest.approx(1.0)
+    assert clay_values.linear(0.5) == pytest.approx(0.214, abs=0.001)  # sRGB 0.5 is about 0.214 linear
+
+
+def test_spec_rejects_close_greys():
+    assert clay_values.check_spec(SPEC) == []
+    close = {"background": 0.85, "rules": [{"match": "a*", "role": "hero", "grey": 0.12},
+                                           {"match": "b*", "role": "chaser", "grey": 0.15}]}
+    [problem] = clay_values.check_spec(close)
+    assert "hero" in problem and "chaser" in problem
+    assert "0.03 apart" in problem and "at least 0.05" in problem and "12 or more" not in problem
+    # float noise must not flag a gap of exactly 0.05
+    assert clay_values.check_spec({"background": 0.85, "rules": [
+        {"match": "a*", "role": "a", "grey": 0.10}, {"match": "b*", "role": "b", "grey": 0.15}]}) == []
+    # the background is a role too
+    [problem] = clay_values.check_spec({"background": 0.85, "rules": [{"match": "a*", "role": "sky", "grey": 0.83}]})
+    assert "background" in problem and "sky" in problem
+
+
+def test_spec_other_problems():
+    out_of_range = {"background": 1.2, "rules": [{"match": "a*", "role": "hero", "grey": -0.1}]}
+    problems = clay_values.check_spec(out_of_range)
+    assert any("background" in p and "outside 0-1" in p for p in problems)
+    assert any("hero" in p and "outside 0-1" in p for p in problems)
+    [two] = clay_values.check_spec({"background": 0.85, "rules": [
+        {"match": "a*", "role": "hero", "grey": 0.1}, {"match": "b*", "role": "hero", "grey": 0.3}]})
+    assert "hero" in two and "one grey" in two
+    assert any("background" in p for p in clay_values.check_spec({"rules": []}))
+    assert any("rule 1" in p for p in clay_values.check_spec({"background": 0.85, "rules": [{"match": "a*"}]}))
+
+
+def test_lighting_key():
+    assert clay_values.lighting(SPEC) == "studio"  # the default: lit clay
+    assert clay_values.lighting({**SPEC, "lighting": "flat"}) == "flat"
+    assert clay_values.check_spec({**SPEC, "lighting": "flat"}) == []
+    assert clay_values.check_spec({**SPEC, "lighting": "studio"}) == []
+    [problem] = clay_values.check_spec({**SPEC, "lighting": "soft"})
+    assert problem.startswith("lighting:") and '"studio"' in problem and '"flat"' in problem
+    [problem] = clay_values.check_spec({**SPEC, "lighting": 1})
+    assert problem.startswith("lighting:")
+
+
+def test_load_values(tmp_path):
+    path = tmp_path / "clay-values.json"
+    with pytest.raises(ProjectError, match="clay-values.json not found"):
+        clay_values.load(path)
+    path.write_text("{oops", encoding="utf-8")
+    with pytest.raises(ProjectError, match="not valid JSON"):
+        clay_values.load(path)
+    path.write_text(json.dumps(SPEC), encoding="utf-8")
+    assert clay_values.load(path) == SPEC
+
+
+# ---------------------------------------------------------------- whole-second media
+
+@pytest.mark.ffmpeg
+def test_pad_to_whole_seconds(tmp_path):
+    src = make_clip(tmp_path / "a.mp4", seconds=4.5, audio=False)
+    out = tmp_path / "padded.mp4"
+    assert media.pad_to_whole_seconds(src, out) == (4.5, 5)
+    assert media.clip_frames(out) == 120
+    assert media.whole_seconds(out) == 5
+    # the padding repeats the last frame
+    a = np.asarray(Image.open(media.frame_at(src, tmp_path / "a.png", 4.5 - 1 / 24)).convert("L"), dtype=float)
+    b = np.asarray(Image.open(media.frame_at(out, tmp_path / "b.png", 4.95)).convert("L"), dtype=float)
+    assert np.abs(a - b).mean() < 3
+    whole = make_clip(tmp_path / "w.mp4", seconds=3.0, audio=False)
+    assert media.pad_to_whole_seconds(whole, tmp_path / "w2.mp4") == (3.0, 3)
+    assert media.clip_frames(tmp_path / "w2.mp4") == 72
+
+
+@pytest.mark.ffmpeg
+def test_whole_seconds_rejects_14_5(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4", seconds=14.5, size=(64, 64), audio=False)
+    with pytest.raises(ProjectError, match="14.50 s.*whole seconds"):
+        media.whole_seconds(clip)
+    assert media.whole_seconds(make_clip(tmp_path / "b.mp4", seconds=3.0, size=(64, 64))) == 3
+
+
+@pytest.mark.ffmpeg
+def test_trim(tmp_path):
+    src = make_clip(tmp_path / "a.mp4", seconds=5.0)
+    out = media.trim(src, tmp_path / "t.mp4", 4.5)
+    assert out == tmp_path / "t.mp4"
+    assert media.clip_frames(out) == 108
+    assert media.has_audio(out)
+    with pytest.raises(ProjectError, match="more than 0"):
+        media.trim(src, tmp_path / "z.mp4", 0)
+
+
+# ---------------------------------------------------------------- clay state and approval
+
+def _fake_render(root, sid, payload: bytes):
+    """What run_clay leaves behind: the mp4 and clay.json (keeping an earlier approved_hash)."""
+    p = clay.clay_paths(root, sid)
+    p.dir.mkdir(parents=True, exist_ok=True)
+    p.mp4.write_bytes(payload)
+    old = json.loads(p.json.read_text(encoding="utf-8")) if p.json.exists() else {}
+    data = {"shot": sid, "real_s": 4.5, "padded_s": 5, "fps": 24, "frames": 108, "renderer": "workbench",
+            "sha256": hashlib.sha256(payload).hexdigest()}
+    if old.get("approved_hash"):
+        data["approved_hash"] = old["approved_hash"]
+    p.json.write_text(json.dumps(data), encoding="utf-8")
+    return p
+
+
+def test_clay_paths(film):
+    p = clay.clay_paths(film, "S04")
+    shot = film / "03_blender" / "shots" / "S04"
+    assert p.blend == shot / "S04.blend"
+    assert p.dir == shot / "clay"
+    assert p.mp4 == shot / "clay" / "S04_clay.mp4"
+    assert p.json == shot / "clay" / "clay.json"
+    assert p.sheet == shot / "clay" / "S04_clay_sheet.png"
+    with pytest.raises(ProjectError, match="shot id"):
+        clay.clay_paths(film, "../S04")
+
+
+def test_clay_state_cycle(film, monkeypatch, capsys):
+    assert clay.clay_state(film, "S04") == "missing"
+    with pytest.raises(ProjectError, match="story-shorts clay S04"):
+        approve(film, "S04:clay")
+    p = _fake_render(film, "S04", b"clay one")
+    assert clay.clay_state(film, "S04") == "unapproved"
+    msg = approve(film, "S04:clay")
+    assert "S04:clay" in msg and "S04_clay.mp4" in msg
+    assert json.loads(p.json.read_text(encoding="utf-8"))["approved_hash"] == hashlib.sha256(b"clay one").hexdigest()
+    assert clay.clay_state(film, "S04") == "approved"
+    _fake_render(film, "S04", b"clay one")  # re-rendered to identical bytes
+    assert clay.clay_state(film, "S04") == "approved"
+    _fake_render(film, "S04", b"clay two")  # re-rendered and different
+    assert clay.clay_state(film, "S04") == "stale"
+    monkeypatch.chdir(film)
+    assert main(["status"]) == 0
+    assert "Stale clay: S04" in capsys.readouterr().out
+    approve(film, "S04:clay")
+    assert clay.clay_state(film, "S04") == "approved"
+    assert main(["status"]) == 0
+    assert "Stale clay" not in capsys.readouterr().out
+    p.mp4.write_bytes(b"edited by hand")  # changed outside the clay command
+    assert clay.clay_state(film, "S04") == "stale"
+    with pytest.raises(ProjectError, match="changed after the clay render"):
+        approve(film, "S04:clay")
+
+
+def test_stale_clay_lists_shots(film):
+    for sid in ("S07", "S02", "S05"):
+        _fake_render(film, sid, b"a")
+        clay.approve_clay(film, sid)
+    _fake_render(film, "S07", b"b")
+    _fake_render(film, "S02", b"b")
+    assert clay.stale_clay(film) == ["S02", "S07"]
+
+
+# ---------------------------------------------------------------- run_clay with a fake Blender
+
+def _setup_shot(film, sid, *, aspect="9:16", letterbox=False, exe="blender-fake.exe"):
+    cfg = film / "story-shorts.toml"
+    text = cfg.read_text(encoding="utf-8").replace('aspect = "9:16"', f'aspect = "{aspect}"')
+    if letterbox:
+        text = text.replace('backend = "api"', 'backend = "api"\nletterbox = "2.39"')
+    text = text.replace('path = ""', f"path = {json.dumps(str(film / exe))}")
+    cfg.write_text(text, encoding="utf-8")
+    (film / exe).write_bytes(b"")  # find_blender wants the configured file to exist; the runner is faked
+    p = clay.clay_paths(film, sid)
+    p.blend.parent.mkdir(parents=True, exist_ok=True)
+    p.blend.write_bytes(b"BLENDER placeholder")
+    (film / "03_blender" / "clay-values.json").write_text(json.dumps(SPEC), encoding="utf-8")
+    return p
+
+
+def _tail(argv):
+    tail = argv[argv.index("--") + 1:]
+    return tail, lambda flag: tail[tail.index(flag) + 1]
+
+
+def test_run_clay_builds_blender_call(film, monkeypatch):
+    p = _setup_shot(film, "S04", aspect="16:9")
+    seen = []
+
+    def runner(argv, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 1)
+
+    monkeypatch.setattr(clay, "require_ffmpeg", lambda: None)
+    with pytest.raises(ProjectError, match="clay render of S04 failed"):
+        clay.run_clay(film, "S04", runner=runner)
+    argv = seen[0]
+    assert argv[0] == str(film / "blender-fake.exe")
+    assert Path(argv[argv.index("-P") + 1]).name == "render_clay.py"
+    assert Path(argv[argv.index("-P") + 1]).is_file()
+    assert Path(argv[2]).resolve() == p.blend.resolve()
+    tail, arg = _tail(argv)
+    assert arg("--aspect") == "16:9" and arg("--res") == "720p"
+    assert Path(arg("--values")).resolve() == (film / "03_blender" / "clay-values.json").resolve()
+    assert Path(arg("--out")).is_absolute() and Path(arg("--out")).parent.resolve() == p.dir.resolve()
+    assert "--ones" not in tail
+    with pytest.raises(ProjectError):
+        clay.run_clay(film, "S04", ones=True, runner=runner)
+    assert "--ones" in seen[1]
+
+
+def test_run_clay_refuses_before_blender(film, monkeypatch):
+    monkeypatch.setattr(clay, "require_ffmpeg", lambda: None)
+    called = []
+    runner = lambda argv, **kw: called.append(argv)  # noqa: E731
+    with pytest.raises(ProjectError, match="S04.blend not found"):
+        clay.run_clay(film, "S04", runner=runner)
+    _setup_shot(film, "S04")
+    bad = {"background": 0.85, "rules": [{"match": "a*", "role": "hero", "grey": 0.12},
+                                         {"match": "b*", "role": "chaser", "grey": 0.14}]}
+    (film / "03_blender" / "clay-values.json").write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(ProjectError, match="hero.*chaser"):
+        clay.run_clay(film, "S04", runner=runner)
+    (film / "03_blender" / "clay-values.json").unlink()
+    with pytest.raises(ProjectError, match="clay-values.json not found"):
+        clay.run_clay(film, "S04", runner=runner)
+    assert called == []
+
+
+GUIDE = clay.GUIDE
+
+
+def _fake_blender(frames: int, renderer="workbench", ground=217, claimed=None):
+    """A runner that does what render_clay.py does: grey PNG drawings and render.json in --out.
+    `claimed` overrides the frame count written to render.json."""
+
+    def runner(argv, **kw):
+        tail, arg = _tail(argv)
+        out = Path(arg("--out"))
+        out.mkdir(parents=True, exist_ok=True)
+        step = 1 if "--ones" in tail else 2
+        size = media.frame_size(arg("--aspect"), arg("--res"))
+        for local in range(1, frames + 1, step):
+            im = Image.new("RGB", size, (ground,) * 3)
+            im.paste((31, 31, 31), (size[0] // 4, size[1] // 4, size[0] // 2, size[1] // 2))
+            im.save(out / f"clay_{local:04d}.png")
+        (out / "render.json").write_text(json.dumps(
+            {"renderer": renderer, "lighting": "studio", "frame_start": 1, "frame_end": frames,
+             "frames": claimed or frames, "step": step}),
+            encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0)
+
+    return runner
+
+
+def _guide_pixels(path):
+    px = np.asarray(Image.open(path).convert("RGB"))
+    return int(np.all(px == GUIDE, axis=-1).sum())
+
+
+@pytest.mark.ffmpeg
+def test_run_clay_with_fake_frames(film, monkeypatch, capsys):
+    p = _setup_shot(film, "S04", aspect="16:9", letterbox=True)
+    (p.dir / "frames").mkdir(parents=True)
+    (p.dir / "frames" / "clay_0099.png").write_bytes(b"left from a longer render")
+    mp4 = clay.run_clay(film, "S04", runner=_fake_blender(27))
+    assert mp4 == p.mp4
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    assert data == {"shot": "S04", "real_s": 1.125, "padded_s": 2, "fps": 24, "frames": 27,
+                    "renderer": "workbench", "lighting": "studio",
+                    "sha256": hashlib.sha256(mp4.read_bytes()).hexdigest()}
+    assert media.clip_frames(mp4) == 48 and media.clip_size(mp4) == (1280, 720)
+    assert media.whole_seconds(mp4) == 2
+    assert not (p.dir / "frames" / "clay_0099.png").exists()
+    assert len(list((p.dir / "frames").glob("clay_*.png"))) == 14
+    assert sorted(f.name for f in p.dir.glob("*.mp4")) == ["S04_clay.mp4"]  # no temporary encodes left
+    # letterbox guides on the sheet only, never in the mp4
+    assert _guide_pixels(p.sheet) > 0
+    frame = media.frame_at(mp4, film / "f.png", 0.5)
+    rgb = np.asarray(Image.open(frame).convert("RGB"), dtype=int)
+    assert np.abs(rgb[..., 0] - rgb[..., 1]).max() < 8 and np.abs(rgb[..., 1] - rgb[..., 2]).max() < 8
+    # identical pixels re-rendered stay approved; new pixels go stale
+    clay.approve_clay(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(27))
+    assert clay.clay_state(film, "S04") == "approved"
+    clay.run_clay(film, "S04", runner=_fake_blender(30, ground=200))
+    assert clay.clay_state(film, "S04") == "stale"
+    assert json.loads(p.json.read_text(encoding="utf-8"))["real_s"] == 1.25
+
+
+@pytest.mark.ffmpeg
+def test_failed_encode_keeps_approved_clay(film, monkeypatch):
+    p = _setup_shot(film, "S04")
+    clay.run_clay(film, "S04", runner=_fake_blender(24))
+    clay.approve_clay(film, "S04")
+    before = p.mp4.read_bytes()
+    with pytest.raises(ProjectError, match="encoded to 24 frames, not 48"):
+        clay.run_clay(film, "S04", runner=_fake_blender(24, ground=200, claimed=48))
+
+    def broken_pad(src, out):
+        Path(out).write_bytes(b"half an mp4")
+        raise ProjectError("ffmpeg failed: disk full")
+
+    monkeypatch.setattr(clay, "pad_to_whole_seconds", broken_pad)
+    with pytest.raises(ProjectError, match="disk full"):
+        clay.run_clay(film, "S04", runner=_fake_blender(24, ground=200))
+    assert p.mp4.read_bytes() == before and clay.clay_state(film, "S04") == "approved"
+    assert sorted(f.name for f in p.dir.glob("*.mp4")) == ["S04_clay.mp4"]
+
+
+@pytest.mark.ffmpeg
+def test_run_clay_on_ones_without_letterbox(film):
+    p = _setup_shot(film, "S02")
+    clay.run_clay(film, "S02", ones=True, runner=_fake_blender(30, renderer="eevee"))
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    assert data["renderer"] == "eevee" and data["frames"] == 30 and data["padded_s"] == 2
+    assert media.clip_size(p.mp4) == (720, 1280)
+    assert len(list((p.dir / "frames").glob("clay_*.png"))) == 30
+    assert _guide_pixels(p.sheet) == 0
+
+
+def test_clay_cli(film, monkeypatch, capsys):
+    seen = {}
+
+    def fake(root, sid, *, ones=False, runner=None):
+        seen.update(sid=sid, ones=ones)
+        return _fake_render(root, sid, b"x").mp4
+
+    monkeypatch.setattr(clay, "run_clay", fake)
+    monkeypatch.chdir(film)
+    assert main(["clay", "S04", "--ones"]) == 0
+    out = capsys.readouterr().out
+    assert seen == {"sid": "S04", "ones": True}
+    assert "S04_clay.mp4" in out and "story-shorts approve S04:clay" in out
+
+
+# ---------------------------------------------------------------- live Blender
+
+def _have_blender():
+    try:
+        bl.find_blender(None)
+        return True
+    except ProjectError:
+        return False
+
+
+BUILD = """
+import math, sys, bpy
+out, dof, stray = sys.argv[sys.argv.index('--') + 1:]
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o, do_unlink=True)
+sc = bpy.context.scene
+def cube(name, x):
+    bpy.ops.mesh.primitive_cube_add(size=0.9, location=(x, 0, 0), rotation=(math.radians(25), 0, math.radians(35)))
+    bpy.context.object.name = name
+    return bpy.context.object
+cube('CubeA', -0.9)
+b = cube('CubeB', 0.9)
+b.keyframe_insert('location', frame=1)
+b.location.z = 0.5
+b.keyframe_insert('location', frame=30)
+if stray == '1':
+    cube('Stray', 0.0)
+fuzz = bpy.data.objects.new('Fuzz', bpy.data.hair_curves.new('Fuzz'))
+sc.collection.objects.link(fuzz)
+cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam'))
+sc.collection.objects.link(cam)
+cam.location = (0, -10, 0)
+cam.rotation_euler = (math.radians(90), 0, 0)
+cam.data.type = 'ORTHO'
+cam.data.ortho_scale = 6
+cam.data.dof.use_dof = dof == '1'
+cam.data.dof.focus_distance = 10
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 30
+bpy.ops.wm.save_as_mainfile(filepath=out)
+"""
+
+LIVE_SPEC = {"background": 0.85, "rules": [{"match": "cubea*", "role": "hero", "grey": 0.12},
+                                           {"match": "cubeb*", "role": "rock", "grey": 0.45}]}
+FLAT_SPEC = {**LIVE_SPEC, "lighting": "flat"}
+
+
+def _build_live_shot(film, sid, *, dof=False, stray=False, spec=FLAT_SPEC):
+    p = clay.clay_paths(film, sid)
+    p.blend.parent.mkdir(parents=True, exist_ok=True)
+    script = film / "build_two_cubes.py"
+    script.write_text(BUILD, encoding="utf-8")
+    assert bl.run_blender(film, script, None, [p.blend, "1" if dof else "0", "1" if stray else "0"]) == 0
+    (film / "03_blender" / "clay-values.json").write_text(json.dumps(spec), encoding="utf-8")
+    return p
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("dof, renderer", [(False, "workbench"), (True, "eevee")])
+def test_render_clay_live(film, dof, renderer):
+    """Flat lighting: the grey you set is the grey in the pixels."""
+    p = _build_live_shot(film, "S01", dof=dof)
+    mp4 = clay.run_clay(film, "S01")
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    assert data["renderer"] == renderer and data["lighting"] == "flat"
+    assert data["frames"] == 30 and data["real_s"] == 1.25
+    assert data["padded_s"] == 2 and media.whole_seconds(mp4) == 2
+    assert media.clip_frames(mp4) == 48 and media.clip_size(mp4) == (720, 1280)
+    assert p.sheet.is_file()
+    drawings = sorted((p.dir / "frames").glob("clay_*.png"))
+    assert [d.name for d in drawings[:3]] == ["clay_0001.png", "clay_0003.png", "clay_0005.png"]
+    assert len(drawings) == 15
+    # the grey you set is the grey in the pixels (Standard view transform, flat lighting)
+    im = Image.open(drawings[0]).convert("L")
+    assert abs(im.getpixel((168, 640)) - round(0.12 * 255)) <= 2  # CubeA
+    assert abs(im.getpixel((552, 640)) - round(0.45 * 255)) <= 2  # CubeB
+    assert abs(im.getpixel((360, 100)) - round(0.85 * 255)) <= 2  # background
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("dof, renderer", [(False, "workbench"), (True, "eevee")])
+def test_render_clay_live_studio(film, dof, renderer):
+    """Studio lighting (the default) shades each element around its base grey: a darker base still renders
+    darker, each element shows more than one value, and the background stays its grey."""
+    p = _build_live_shot(film, "S01", dof=dof, spec=LIVE_SPEC)
+    clay.run_clay(film, "S01")
+    data = json.loads(p.json.read_text(encoding="utf-8"))
+    assert data["renderer"] == renderer and data["lighting"] == "studio" and data["padded_s"] == 2
+    px = np.asarray(Image.open(p.dir / "frames" / "clay_0001.png").convert("L"), dtype=int)
+    background = round(0.85 * 255)
+    assert abs(px[100, 360] - background) <= 3
+    element = np.abs(px - background) > 6
+    a, b = px[:, :360][element[:, :360]], px[:, 360:][element[:, 360:]]
+    assert a.size > 5000 and b.size > 5000
+    assert a.mean() < b.mean()  # CubeA's base (0.12) is darker than CubeB's (0.45)
+    assert np.percentile(a, 95) - np.percentile(a, 5) > 8 and np.percentile(b, 95) - np.percentile(b, 5) > 15
+
+
+@pytest.mark.blender
+@pytest.mark.ffmpeg
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+def test_render_clay_live_refuses_unmapped(film, capfd):
+    p = _build_live_shot(film, "S01", stray=True)
+    with pytest.raises(ProjectError, match="clay render of S01 failed"):
+        clay.run_clay(film, "S01")
+    assert "Stray" in capfd.readouterr().err
+    assert not p.mp4.exists() and not list((p.dir / "frames").glob("clay_*.png"))
+
+
+TRAPS = """
+import json, math, sys, bpy
+out, values, report = sys.argv[sys.argv.index('--') + 1:]
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o, do_unlink=True)
+sc = bpy.context.scene
+bpy.ops.mesh.primitive_cube_add(size=0.9, location=(-0.9, 0, 0))
+furry = bpy.context.object
+furry.name = 'CubeA'
+furry.modifiers.new('Fur', 'PARTICLE_SYSTEM')
+furry.particle_systems[0].settings.type = 'HAIR'
+bpy.ops.mesh.primitive_cube_add(size=0.9, location=(0.9, 0, 0))
+late = bpy.context.object
+late.name = 'Late'  # hidden from render at the saved frame, keyed visible from frame 10
+late.hide_render = True
+late.keyframe_insert('hide_render', frame=1)
+late.hide_render = False
+late.keyframe_insert('hide_render', frame=10)
+cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam'))
+sc.collection.objects.link(cam)
+cam.location, cam.rotation_euler = (0, -10, 0), (math.radians(90), 0, 0)
+sc.camera = cam
+sc.frame_start, sc.frame_end = 1, 30
+sc.frame_set(1)
+bpy.ops.wm.save_as_mainfile(filepath=out)
+from story_shorts import clay_values
+from story_shorts.blender_lib import scene as ss
+missing = ss.apply_clay(sc, clay_values.load(values))
+json.dump({"missing": missing, "frame": sc.frame_current, "late_grey": list(late.color)[:3],
+           "fur_renders": [m.show_render for m in furry.modifiers if m.type == 'PARTICLE_SYSTEM']},
+          open(report, 'w'))
+"""
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not _have_blender(), reason="no Blender found")
+@pytest.mark.parametrize("late_rule", [False, True])
+def test_apply_clay_covers_keyed_visibility_and_particle_hair(film, late_rule):
+    """An object hidden from render at the saved frame but keyed visible later is greyed (or reported), and
+    particle hair is hidden from render, like hair curves."""
+    rules = [{"match": "cubea*", "role": "hero", "grey": 0.12}]
+    if late_rule:
+        rules.append({"match": "late*", "role": "rock", "grey": 0.45})
+    values = film / "values.json"
+    values.write_text(json.dumps({"background": 0.85, "lighting": "flat", "rules": rules}), encoding="utf-8")
+    script, report = film / "traps.py", film / "report.json"
+    script.write_text(TRAPS, encoding="utf-8")
+    assert bl.run_blender(film, script, None, [film / "traps.blend", values, report]) == 0
+    got = json.loads(report.read_text(encoding="utf-8"))
+    assert got["frame"] == 1  # the scene is left on the frame it was on
+    assert got["fur_renders"] == [False]
+    if late_rule:
+        assert got["missing"] == [] and got["late_grey"] == pytest.approx([clay_values.linear(0.45)] * 3, abs=1e-4)
+    else:
+        assert got["missing"] == ["Late"]

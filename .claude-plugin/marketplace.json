@@ -1,0 +1,11 @@
+{
+  "name": "story-shorts",
+  "owner": {"name": "story-shorts"},
+  "plugins": [
+    {
+      "name": "story-shorts",
+      "source": "./plugins/story-shorts",
+      "description": "Make AI short films from a story: stills, clips, QC and cut."
+    }
+  ]
+}

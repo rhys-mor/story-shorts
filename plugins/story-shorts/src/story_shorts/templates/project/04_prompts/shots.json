@@ -1,0 +1,16 @@
+{
+  "variables_from": "02_references/refs.json",
+  "out_dir": "04_prompts",
+  "variables": {
+    "STYLE": "@02_references/style/style.md#Locked style",
+    "MOTION": "@02_references/style/style.md#Motion feel",
+    "RESTYLE": "@02_references/style/style.md#Restyle sentence"
+  },
+  "defaults": {
+    "style": "{STYLE} {MOTION}",
+    "voice": "No dialogue, no voice-over.",
+    "text": "none"
+  },
+  "shots": [],
+  "continuity_rules": []
+}

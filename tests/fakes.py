@@ -1,0 +1,110 @@
+"""Test doubles for the image backends."""
+import io
+from collections import namedtuple
+
+ImageCall = namedtuple("ImageCall", "model refs prompt")
+
+
+class FakeImages:
+    """An ImageBackend that draws a solid 9:16 PNG per call and costs 0.13.
+
+    generate() gets no job id, so `fail_on` is matched against the prompt: a call raises
+    when any string in `fail_on` appears in its prompt (tests put a marker such as
+    "job-b" in each job's prompt). Every call is recorded in `calls` as an
+    ImageCall(model, refs, prompt) named tuple, failed ones included.
+    """
+
+    def __init__(self, fail_on=()):
+        self.fail_on = set(fail_on)
+        self.calls = []
+
+    def generate(self, model, refs, prompt, aspect, size):
+        from PIL import Image
+
+        self.calls.append(ImageCall(model, list(refs), prompt))
+        for marker in self.fail_on:
+            if marker in prompt:
+                raise RuntimeError(f"fake failure for {marker}")
+        buf = io.BytesIO()
+        Image.new("RGB", (90, 160), (200, 120, 60)).save(buf, "PNG")
+        return buf.getvalue(), 0.13
+
+
+class FakeVideo:
+    """A VideoBackend that writes a synthetic clip of `seconds` (2 s by default) per call and costs 0.138, whatever
+    length was asked for (Omni has returned double length).
+
+    Every call is recorded in `calls` as a dict, failed ones included. `last_id` mimics OmniAPI's interaction id."""
+
+    def __init__(self, fail=False, seconds=2.0):
+        self.fail = fail
+        self.seconds = seconds
+        self.calls = []
+        self.last_id = None
+        self.billed = None
+
+    def generate(self, prompt, images, roles, res, duration, out):
+        from helpers import make_clip
+
+        self.calls.append({"prompt": prompt, "images": list(images), "roles": roles, "res": res,
+                           "duration": duration, "out": out})
+        self.last_id = None
+        if self.fail:
+            print("fake failure")
+            return None
+        self.last_id = f"fake-{len(self.calls)}"
+        make_clip(out, seconds=self.seconds)
+        return 0.138
+
+    def recover(self, interaction_id, out):
+        """Like OmniAPI.recover: write the finished interaction's video to `out`; False when there is none."""
+        from helpers import make_clip
+
+        self.calls.append({"recover": interaction_id, "out": out})
+        if self.fail:
+            print("fake failure")
+            return False
+        make_clip(out, seconds=self.seconds)
+        return True
+
+    def edit(self, clip, instruction, res, out, refs=(), duration_s=None, task=None):
+        from helpers import make_clip
+
+        self.calls.append({"edit": instruction, "clip": clip, "res": res, "out": out,
+                           "refs": list(refs), "duration_s": duration_s, "task": task})
+        if self.fail:
+            return None
+        make_clip(out, seconds=self.seconds)
+        return 0.138
+
+
+class FakeReviewer:
+    """A Reviewer that returns `reply` (or raises it, when it is an exception). Calls are recorded as (images, prompt)."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+
+    def review(self, images, prompt, schema):
+        self.calls.append((list(images), prompt))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return dict(self.reply)
+
+
+class FakeTts:
+    """A TtsBackend that writes a 1 s silent mono 48 kHz WAV per call and costs 0.001. Calls are recorded in `calls`."""
+
+    def __init__(self):
+        self.calls = []
+
+    def speak(self, text, voice, style, out):
+        import wave
+
+        self.calls.append({"text": text, "voice": voice, "style": style, "out": out})
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(48000)
+            w.writeframes(b"\x00\x00" * 48000)
+        return 0.001

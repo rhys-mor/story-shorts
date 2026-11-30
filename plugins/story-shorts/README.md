@@ -1,0 +1,37 @@
+# story-shorts plugin
+
+Make a short AI film by talking to Claude Code. The plugin adds:
+
+- skills: `director` (the 14-stage workflow), `art-designer`, `camera`, `layout`, `editor`, `reviewer`,
+  `storycraft`, `composition`, `transitions`, and three Blender skills (`scenario-blender-expert`,
+  `scenario-blender-animation`, `scenario-blender-lighting-rendering`);
+- agents: `art-designer`, `camera`, `layout`, `editor`, `reviewer`;
+- a SessionStart hook that, in a film folder, tells Claude to load the director and run `story-shorts status`;
+- the `story-shorts` command, put on PATH through `bin/`.
+
+## Requirements
+
+uv (the command runs through `uv run`; the first run installs the Python packages), ffmpeg with ffprobe, Blender 5.2
+or newer, and a Gemini API key in the film folder's `.env` as `GEMINI_API_KEY=...`.
+
+## Use
+
+```
+/plugin marketplace add <path or URL of the repository>
+/plugin install story-shorts@story-shorts
+```
+
+Choose user scope: project and local scope leave the plugin off in the film folder that `init` makes.
+
+Start Claude Code in an empty folder and say "start a new film", or ask Claude to run `story-shorts init my-film`
+(the command is on the PATH inside Claude Code only; for a plain terminal, `uv tool install ./plugins/story-shorts`
+from a clone of the repository installs it, for the commands that don't need the bundled Blender skills). Put your key in `my-film/.env`, open `my-film` in Claude Code and say
+"let's make a short". Run `story-shorts doctor` if something is missing, and `story-shorts <command> --help` for any
+command.
+
+Paid commands take `--dry-run`, which prints an estimate and spends nothing. Claude shows you the estimate and runs the
+real command only after your yes.
+
+The full guide (stages, costs, the optional live Blender connection, contributing) is in the
+[repository README](../../README.md). Licences of bundled third-party material are in [CREDITS.md](CREDITS.md), and in the `CREDITS.md` of the
+`composition` and `transitions` skills.

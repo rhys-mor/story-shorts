@@ -1,0 +1,31 @@
+{
+  "variables_from": "02_references/refs.json",
+  "jobs": [
+    {
+      "id": "frame_S01_start",
+      "out": "03_frames/example_S01_start.png",
+      "aspect": "9:16",
+      "refs": [
+        "02_references/characters/example_mira/fullbody.png",
+        "02_references/characters/example_mira/portrait.png",
+        "02_references/settings/example_attic/establishing.png",
+        "02_references/scale-lineup.png",
+        "02_references/style/example_style-frame.png"
+      ],
+      "prompt": "Opening frame of shot S01. The girl must match the character images exactly, the room must match the attic establishing image, sizes must match the size comparison sheet, and the look must match the style image. {MIRA} {ATTIC_SIZES} Attic layout: {ATTIC_LAYOUT} Medium-wide shot from the establishing camera direction, a little closer: Mira kneels upright on the floor in front of the steamer trunk under the round window, both hands lifting its heavy lid, curious expression; the trunk top is at her waist. Warm dusk light from the round window. Camera at her eye level, vertical 9:16 composition."
+    },
+    {
+      "id": "frame_S01_end",
+      "out": "03_frames/example_S01_end.png",
+      "aspect": "9:16",
+      "refs": [
+        "03_frames/example_S01_start.png",
+        "02_references/characters/example_mira/fullbody.png",
+        "02_references/characters/example_mira/portrait.png",
+        "02_references/props/example_compass/hero.png",
+        "02_references/scale-lineup.png"
+      ],
+      "prompt": "Closing frame of shot S01. The first attached image is the opening frame of this same shot: keep its exact camera position, angle, framing, lighting and room, and keep the open steamer trunk exactly where it is. Mira kneels in the same spot beside the trunk as in the opening frame, now turned slightly toward the camera. The girl must match the character images exactly, the compass must match the prop image, and sizes must match the size comparison sheet. {MIRA} {COMPASS} She holds the open compass flat in her right palm at chest height, tilted toward the camera so the engraved lid and the glowing cyan needle are visible; the compass is clearly smaller than her palm. The needle's glow lights her face and glasses with soft blue light; she looks down at it, eyes wide with wonder. Vertical 9:16 composition."
+    }
+  ]
+}

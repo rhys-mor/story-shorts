@@ -1,0 +1,192 @@
+{
+  "variables": {
+    "MIRA": "@02_references/characters/example_mira/character.md#Locked description",
+    "COMPASS": "@02_references/props/example_compass/prop.md#Locked description",
+    "ATTIC": "@02_references/settings/example_attic/location.md#Locked description",
+    "ATTIC_LAYOUT": "@02_references/settings/example_attic/location.md#Layout",
+    "ATTIC_SIZES": "@02_references/settings/example_attic/location.md#Sizes",
+    "ATTIC_CLAY": "@02_references/settings/example_attic/location.md#Clay materials",
+    "ATTIC_DUSK": "@02_references/settings/example_attic/location.md#Dusk",
+    "ATTIC_NIGHT": "@02_references/settings/example_attic/location.md#Night",
+    "ATTIC_TO_GLOW": "@02_references/settings/example_attic/location.md#To glow"
+  },
+  "style_suffix": "@02_references/style/example_style.md#Locked style",
+  "jobs": [
+    {
+      "id": "char_mira_hero",
+      "out": "02_references/characters/example_mira/portrait.png",
+      "aspect": "1:1",
+      "prompt": "Character reference image. Front-facing head-and-shoulders portrait of {MIRA} Neutral relaxed expression, looking straight at the camera, centered in frame. Plain seamless light-grey studio background, soft even neutral lighting, no strong shadows, no colour cast. Single character only, no props."
+    },
+    {
+      "id": "char_mira_fullbody",
+      "out": "02_references/characters/example_mira/fullbody.png",
+      "aspect": "9:16",
+      "refs": [
+        "02_references/characters/example_mira/portrait.png"
+      ],
+      "prompt": "Use the attached image as the exact identity reference: same face, hair, hair clip, glasses and outfit. Full-body front view of {MIRA} Standing upright in a relaxed neutral pose, arms at her sides, entire body from head to shoes visible with margin around her. Plain seamless light-grey studio background, soft even neutral lighting, no ground or contact shadow. Single character only, no props."
+    },
+    {
+      "id": "char_mira_three_quarter",
+      "out": "02_references/characters/example_mira/three-quarter.png",
+      "aspect": "1:1",
+      "refs": [
+        "02_references/characters/example_mira/portrait.png",
+        "02_references/characters/example_mira/fullbody.png"
+      ],
+      "prompt": "Use the attached images as the exact identity reference: same face, hair, hair clip, glasses and outfit. Clear three-quarter view head-and-shoulders portrait of {MIRA} Her head and shoulders are both rotated a full 45 degrees to the side: the nose silhouette breaks the cheek line, one ear is fully visible and the far side of her face is partly hidden. Eyes look in the same direction as the head, neutral expression. Plain seamless light-grey studio background, soft even neutral lighting. Single character only."
+    },
+    {
+      "id": "char_mira_sheet_turnaround",
+      "out": "02_references/characters/example_mira/character-sheet.png",
+      "aspect": "16:9",
+      "refs": [
+        "02_references/characters/example_mira/portrait.png",
+        "02_references/characters/example_mira/fullbody.png",
+        "02_references/characters/example_mira/three-quarter.png"
+      ],
+      "prompt": "Professional character reference sheet based strictly on the attached images: same face, hair, hair clip, glasses, outfit, proportions and rendering style. Technical model turnaround of {MIRA} Four full-body views side by side in one row, evenly spaced, same scale, same height, feet on the same baseline: (1) front view, (2) three-quarter view, (3) side profile view, (4) back view. Relaxed neutral standing pose, arms slightly away from the body, neutral expression. Plain seamless light-grey background, flat even studio lighting, no shadows on the background. No text, no labels, no props."
+    },
+    {
+      "id": "char_mira_sheet_expressions",
+      "out": "02_references/characters/example_mira/expressions.png",
+      "aspect": "16:9",
+      "refs": [
+        "02_references/characters/example_mira/portrait.png",
+        "02_references/characters/example_mira/three-quarter.png"
+      ],
+      "prompt": "Character expression sheet based strictly on the attached images: same face, hair, hair clip, glasses, outfit and rendering style. Six head-and-shoulders portraits of {MIRA} in a 3-by-2 grid, all front-facing, same scale and framing: neutral, happy (big smile), sad, angry, surprised, determined. Plain seamless light-grey background, flat even studio lighting. No text, no labels."
+    },
+    {
+      "id": "setting_attic",
+      "out": "02_references/settings/example_attic/establishing.png",
+      "aspect": "9:16",
+      "prompt": "Environment reference, no people. {ATTIC} {ATTIC_LAYOUT} {ATTIC_SIZES} Dusk: warm orange evening light through the round window with visible dust motes, the bulb switched off. The camera stands at the near wall beside the floor hatch (hatch out of frame), at eye level, looking toward the round window. Vertical composition with clear floor space in the foreground."
+    },
+    {
+      "id": "prop_compass_hero",
+      "out": "02_references/props/example_compass/hero.png",
+      "aspect": "1:1",
+      "prompt": "Prop reference, isolated object, no people. {COMPASS} Shown with the lid open and the needle glowing. Three-quarter top-down angle, centered, plain seamless light-grey background, soft even lighting."
+    },
+    {
+      "id": "prop_compass_sheet",
+      "out": "02_references/props/example_compass/prop-sheet.png",
+      "aspect": "16:9",
+      "refs": [
+        "02_references/props/example_compass/hero.png"
+      ],
+      "prompt": "Professional prop design sheet based strictly on the attached compass: same shape, proportions, brass material, patina, engravings and glowing needle. Two rows of four evenly spaced panels, all at the same scale. Top row, orthographic views: (1) front view with lid closed, (2) side profile view with lid closed, (3) back view, (4) straight top-down view of the open compass face. Bottom row: (5) three-quarter hero view with lid open and the cyan needle glowing, (6) extreme close-up of the lid engraving of waves and a lighthouse, (7) extreme close-up of the glowing needle and compass rose, (8) the open compass resting in a child's open palm for scale (hand only), smaller than the palm, fingers curling over its edge. Plain seamless light-grey background, flat even studio lighting. No text, no labels."
+    },
+    {
+      "id": "prop_trunk",
+      "out": "02_references/props/example_trunk/hero.png",
+      "aspect": "16:9",
+      "refs": [
+        "02_references/settings/example_attic/establishing.png"
+      ],
+      "prompt": "Prop reference, isolated object, no people. The steamer trunk from the attached attic image, exactly the same design: dark brown leather with brass corners, latches and straps, nearly twice as wide as it is tall. Closed, straight-on front view at the trunk's mid-height, whole trunk visible with margin around it. Plain seamless light-grey background, soft even lighting, only a faint contact shadow."
+    },
+    {
+      "id": "prop_float",
+      "out": "02_references/props/example_float/hero.png",
+      "aspect": "1:1",
+      "refs": [
+        "02_references/settings/example_attic/establishing.png"
+      ],
+      "prompt": "Prop reference, isolated object, no people. One glass fishing float in a rope net, exactly the same design as the floats in the attached attic image: teal-green glass ball wrapped in a brown knotted rope net. Straight-on side view, whole float visible with margin around it. Plain seamless light-grey background, soft even lighting, only a faint contact shadow."
+    },
+    {
+      "id": "scale_lineup",
+      "out": "02_references/scale-lineup.png",
+      "lineup": {
+        "px_per_cm": 8,
+        "gap_cm": 25,
+        "items": [
+          {
+            "image": "02_references/props/example_trunk/hero.png",
+            "height_cm": 50
+          },
+          {
+            "image": "02_references/characters/example_mira/fullbody.png",
+            "height_cm": 145
+          },
+          {
+            "image": "02_references/props/example_compass/hero.png",
+            "width_cm": 7.5,
+            "raise_cm": 58,
+            "gap_cm": 2
+          },
+          {
+            "image": "02_references/props/example_float/hero.png",
+            "height_cm": 18
+          }
+        ]
+      }
+    },
+    {
+      "id": "setting_attic_plan",
+      "out": "02_references/settings/example_attic/floor-plan.png",
+      "floorplan": "02_references/settings/example_attic/floor-plan.json"
+    },
+    {
+      "id": "setting_attic_reverse",
+      "out": "02_references/settings/example_attic/reverse-angle.png",
+      "aspect": "9:16",
+      "refs": [
+        "02_references/settings/example_attic/establishing.png",
+        "02_references/settings/example_attic/floor-plan.png"
+      ],
+      "prompt": "Reverse-angle view of the attic, matching the attached establishing image and floor plan exactly: same architecture, materials, objects, sizes and warm dusk light. {ATTIC} {ATTIC_LAYOUT} {ATTIC_SIZES} The camera stands at the far gable wall, just beside the steamer trunk, with the round window behind the camera, so the round window is not visible; its warm light falls into the room from behind the camera and casts long shadows toward the near wall. The camera looks toward the near gable wall: the square floor hatch with the ladder top sits in the floor in front of that plain wooden wall. Because the camera faces the opposite way, the bed with the teal blanket is now on the left side of the frame and the tall shelves with maps and glass floats are on the right side of the frame. No people. Eye-level camera, vertical 9:16 composition. No text."
+    },
+    {
+      "id": "setting_attic_scale",
+      "out": "02_references/settings/example_attic/scale-view.png",
+      "aspect": "9:16",
+      "refs": [
+        "02_references/settings/example_attic/establishing.png",
+        "02_references/scale-lineup.png",
+        "02_references/characters/example_mira/fullbody.png",
+        "02_references/characters/example_mira/portrait.png"
+      ],
+      "prompt": "Scale view of the attic: the same camera angle, composition and dusk lighting as the attached establishing image, with the girl added for scale. {MIRA} She stands upright on the open floor just to the right of the steamer trunk, facing the camera, arms relaxed, full body visible from head to shoes. Keep the size relationships from the size comparison sheet: {ATTIC_SIZES} The round window's bottom edge is at her chest height and its top is above her head. The girl must match the character images exactly and the room must match the establishing image. No text."
+    },
+    {
+      "id": "setting_attic_sheet",
+      "out": "02_references/settings/example_attic/location-sheet.png",
+      "compose": [
+        "02_references/settings/example_attic/floor-plan.png",
+        "02_references/settings/example_attic/establishing.png",
+        "02_references/settings/example_attic/reverse-angle.png",
+        "02_references/settings/example_attic/scale-view.png"
+      ]
+    },
+    {
+      "id": "setting_attic_colorkeys",
+      "out": "02_references/settings/example_attic/color-keys.png",
+      "aspect": "16:9",
+      "refs": [
+        "02_references/settings/example_attic/establishing.png"
+      ],
+      "prompt": "Color key sheet for the attic in the attached image. Three vertical panels side by side with thin white gutters, each showing the identical camera angle and composition of the attic; only the lighting changes: (1) warm orange dusk light through the round window, (2) night, dim, cool moonlight blue through the round window, (3) night, the room lit by a strong cyan glow rising from the open steamer trunk on the floor. No people. No text, no labels."
+    },
+    {
+      "id": "style_frame_hero",
+      "out": "02_references/style/example_style-frame.png",
+      "aspect": "9:16",
+      "prompt": "Style reference frame showing the overall look of the film, no people. A quiet seaside village street at blue hour in light rain: warm glowing windows, wet cobblestones with reflections, a distant lighthouse beam sweeping the misty sky. Vertical composition."
+    },
+    {
+      "id": "style_guide",
+      "out": "02_references/style/example_style-guide.png",
+      "aspect": "16:9",
+      "refs": [
+        "02_references/style/example_style-frame.png",
+        "02_references/characters/example_mira/portrait.png",
+        "02_references/props/example_compass/hero.png"
+      ],
+      "prompt": "Visual style guide board for an animated short film, matching the look of the attached images. Top band: a row of eight large flat colour swatches of the film's palette: mustard yellow, warm wood brown, brass gold, glowing cyan, deep teal, dusk orange, warm off-white, charcoal. Middle band: a row of five rendered material sample spheres: aged brass with patina, worn painted wood, yellow rubberised raincoat fabric, stylised skin, wet cobblestone. Bottom band: two small lighting example scenes side by side: a warm dusk interior and a cool blue-hour rainy exterior. Plain light-grey background. No text, no labels, no people."
+    }
+  ]
+}

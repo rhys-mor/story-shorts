@@ -1,0 +1,176 @@
+"""Shared review helpers: flags, JPEG stills, the Gemini reviewer and the report writer.
+
+Used by `check-clip` and by the later review commands (the report writer is generic)."""
+import json
+import subprocess
+import tempfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Protocol
+
+from story_shorts import media, spend
+from story_shorts.project import ProjectError
+
+SEVERITIES = ("high", "medium", "low")
+
+
+@dataclass
+class Flag:
+    category: str
+    severity: str  # "high", "medium" or "low"
+    text: str
+    at: "float | None" = None
+
+
+class Reviewer(Protocol):
+    def review(self, images: list, prompt: str, schema: dict) -> dict:
+        """Studies the JPEG `images` (in order) against `prompt` and returns the JSON answer as a dict."""
+        ...
+
+
+class ReviewFailed(Exception):
+    """A review that did not give a usable answer. `billed` is True when the call was made and charged."""
+
+    def __init__(self, message: str, billed: bool = False):
+        super().__init__(message)
+        self.billed = billed
+
+
+def _mime(data: bytes) -> str:
+    """JPEG stills are the usual input; `check-cuts --listen` also sends its soundtrack (an mp3)."""
+    return "image/jpeg" if data[:2] == b"\xff\xd8" else "audio/mp3"
+
+
+class GeminiReviewer:
+    def __init__(self, api_key: str, model: str):
+        self.api_key = api_key
+        self.model = model
+
+    def review(self, images: list, prompt: str, schema: dict) -> dict:
+        from google import genai
+        from google.genai import types
+
+        parts = [types.Part.from_bytes(data=data, mime_type=_mime(data)) for data in images]
+        parts.append(types.Part.from_text(text=prompt))
+        client = genai.Client(api_key=self.api_key)
+        resp = client.models.generate_content(
+            model=self.model, contents=[types.Content(role="user", parts=parts)],
+            config=types.GenerateContentConfig(response_mime_type="application/json",
+                                               response_json_schema=schema, temperature=0.2))
+        try:
+            out = json.loads(resp.text)
+        except (TypeError, ValueError) as e:
+            raise ReviewFailed(f"reply was not JSON ({e})", billed=True) from None
+        if not isinstance(out, dict):
+            raise ReviewFailed("reply was not a JSON object", billed=True)
+        return out
+
+
+def imread(path):
+    """A BGR image, or None when the file is missing or not an image. Unlike cv2.imread, it works on any
+    path, including non-ASCII ones on Windows."""
+    import cv2
+    import numpy as np
+
+    try:
+        data = np.fromfile(str(path), np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+
+
+def imwrite(path, img, params=()) -> None:
+    """Write `img` in the format of the path's extension. Unlike cv2.imwrite, it works on any path,
+    including non-ASCII ones on Windows, and a failure raises instead of passing silently."""
+    import cv2
+
+    ok, data = cv2.imencode(Path(path).suffix, img, list(params))
+    if not ok:
+        raise ProjectError(f"could not encode {Path(path).name}")
+    data.tofile(str(path))
+
+
+def jpeg(path, size: int = 768) -> bytes:
+    import io
+
+    from PIL import Image
+
+    with Image.open(path) as im:
+        im = im.convert("RGB")
+        im.thumbnail((size, size))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=88)
+    return buf.getvalue()
+
+
+def stills(clip, step: float = 0.5) -> list:
+    """(time, JPEG bytes) every `step` seconds, plus the very last frame."""
+    media.require_ffmpeg()
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(clip)],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        dur = float(r.stdout.strip())
+    except ValueError:
+        raise ProjectError(f"could not read the length of {Path(clip).name}") from None
+    times = [round(i * step, 2) for i in range(int(dur / step) + 1) if i * step < dur - 0.05]
+    times.append(round(max(dur - 0.05, 0), 2))
+    out = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for t in times:
+            f = media.frame_at(clip, Path(tmp) / "f.png", t)
+            out.append((t, jpeg(f, 640)))
+    return out
+
+
+def needs_review(report: Path, local_only: bool) -> bool:
+    """Whether `--all` should (re)check the item whose JSON report is `report`: it has no report, or (when a review
+    is wanted) its report has no review, or its review failed before the call was billed (a network error or a
+    429), so trying again costs nothing twice. A review that failed after it was billed is not re-billed."""
+    if not report.exists():
+        return True
+    if local_only:
+        return False
+    try:
+        data = json.loads(report.read_text(encoding="utf-8"))
+    except ValueError:
+        return True
+    review = data.get("review") if isinstance(data, dict) else None
+    if not isinstance(review, dict):
+        return True
+    return review.get("verdict") == "error" and review.get("billed") is False
+
+
+def print_dry_run(command: str, items: list, calls: int, price: float) -> None:
+    """A check command's dry run: what a real run would review, then the estimate. Nothing is sent."""
+    for item in items:
+        print(f"check  {item}")
+    if calls:
+        print(spend.format_estimate([(f"{command}: {calls} review call(s)", calls * price)]))
+    else:
+        print("nothing paid is sent: local measurements only")
+    print("dry run: nothing sent")
+
+
+def write_report(root, kind: str, item: str, flags: list, extra: dict) -> Path:
+    """Write qc/<kind>/<item>.json and .md; returns the .md path.
+
+    `extra` is merged into the JSON; its "notes" (list of str) and "summary" (str) also show in the .md."""
+    folder = Path(root) / "qc" / kind
+    folder.mkdir(parents=True, exist_ok=True)
+    data = {"item": item, **extra, "flags": [asdict(f) for f in flags]}
+    (folder / f"{item}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    lines = [f"# {item}", ""]
+    if extra.get("summary"):
+        lines += [str(extra["summary"]), ""]
+    for note in extra.get("notes", []):
+        lines.append(f"- {note}")
+    if extra.get("notes"):
+        lines.append("")
+    if not flags:
+        lines.append("No flags.")
+    for f in sorted(flags, key=lambda x: SEVERITIES.index(x.severity) if x.severity in SEVERITIES else 3):
+        when = f" at {f.at:g}s" if f.at is not None else ""
+        lines.append(f"- **{f.severity.upper()}** [{f.category}]{when}: {f.text}")
+    md = folder / f"{item}.md"
+    md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return md

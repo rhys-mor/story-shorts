@@ -1,0 +1,222 @@
+"""`story-shorts narrate`: the narration to one mono 48 kHz WAV per line, from Gemini TTS.
+
+Input 01_story/narration.json: {"voice": "", "lines": [{"id": "N01", "shot": "S01", "offset_s": 0.3, "text": "..."}]}
+Output 06_edit/vo/<id>.wav and 06_edit/vo/takes.json ({id: voice, model, text_sha1, dur_s, cost_usd}).
+The style prompt is the quoted (>) paragraph under '## Locked voice' in 02_references/voice/narrator.md.
+A line whose WAV exists with the same text is skipped, so approved lines never change unless --force or the
+text changed. Auditions go to vo/audition/<voice>_<id>.wav and never touch takes.json."""
+import hashlib
+import json
+import os
+import re
+import sys
+import wave
+from pathlib import Path
+
+from story_shorts import spend
+from story_shorts.project import ProjectError, find_root, load_config
+
+VOICES = ("Zephyr Puck Charon Kore Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba "
+          "Despina Erinome Algenib Rasalgethi Laomedeia Achernar Alnilam Schedar Gacrux Pulcherrima Achird "
+          "Zubenelgenubi Vindemiatrix Sadachbia Sadaltager Sulafat").split()
+DEFAULT_VOICE = "Sulafat"  # described as "warm"
+NARRATION_FILE = "01_story/narration.json"
+STYLE_FILE = "02_references/voice/narrator.md"
+STYLE_HEADING = "Locked voice"
+VO_DIR = "06_edit/vo"
+WPS = 2.0  # storybook pace, for estimates
+
+
+def read_style(root: Path) -> str:
+    """The quoted (>) text under '## Locked voice'."""
+    path = Path(root) / STYLE_FILE
+    if not path.is_file():
+        raise ProjectError(f"{STYLE_FILE} not found: write the narrator's voice quote under '## {STYLE_HEADING}' first")
+    quoted, inside = [], False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            if inside:
+                break
+            inside = line.lstrip("#").strip().lower() == STYLE_HEADING.lower()
+        elif inside and line.startswith(">"):
+            quoted.append(line[1:].strip())
+    text = " ".join(quoted).strip()
+    if not text or re.search(r"<[^>]+>", text):
+        raise ProjectError(f"no filled-in quote under '## {STYLE_HEADING}' in {STYLE_FILE}")
+    return text
+
+
+def line_hash(x: dict) -> str:
+    """Hash of the text, plus the delivery when the line has one."""
+    d = (x.get("delivery") or "").strip()
+    return hashlib.sha1((x["text"] + ("\n[delivery] " + d if d else "")).encode("utf-8")).hexdigest()
+
+
+def line_style(style: str, x: dict) -> str:
+    """The locked voice, plus the line's delivery as a lowercase phrase with no final full stop (prompt only)."""
+    d = (x.get("delivery") or "").strip().rstrip(". ")
+    d = d[:1].lower() + d[1:]
+    return f"{style.strip().rstrip('. ')}; {d}" if d else style
+
+
+def wav_seconds(path: Path) -> float:
+    with wave.open(str(path)) as w:
+        return w.getnframes() / w.getframerate()
+
+
+def duration_warning(dur: float, text: str, delivery: str = "") -> "str | None":
+    """Warn when the length does not fit the words (+/-30 %, +/-20 % with a delivery), or fits the delivery's words better."""
+    delivery = (delivery or "").strip()
+    tol = 0.20 if delivery else 0.30
+    exp = len(text.split()) / WPS
+    msg = None
+    if exp and not (exp * (1 - tol) <= dur <= exp * (1 + tol)):
+        msg = (f"{dur:.1f}s for {len(text.split())} words (expected ~{exp:.1f}s +/-{round(tol * 100)}%): "
+               "listen for clipping or a skipped phrase")
+    if delivery:
+        dexp = len(delivery.split()) / WPS
+        if abs(dur - dexp) < abs(dur - exp):
+            msg = (msg + "; " if msg else "") + (f"closer to the delivery's length (~{dexp:.1f}s) than the text's "
+                                                  f"(~{exp:.1f}s): the delivery may have been read aloud")
+    return msg
+
+
+def _save_atomic(path: Path, data: str) -> None:
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_text(data, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _load_narration(root: Path) -> dict:
+    path = Path(root) / NARRATION_FILE
+    if not path.is_file():
+        raise ProjectError(f"{NARRATION_FILE} not found: write the narration lines first")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for x in data["lines"]:
+            x["id"], x["text"]
+    except (ValueError, KeyError, TypeError):
+        raise ProjectError(f'{NARRATION_FILE}: expected {{"voice": "", "lines": [{{"id": ..., "text": ...}}]}}') from None
+    return data
+
+
+def run_narrate(root, *, only=None, force=False, dry_run=False, audition=None, voices=None, tts=None) -> list[str]:
+    """Record (or dry-run, or audition) the narration; returns the ids recorded (or that would be)."""
+    root = Path(root)
+    cfg = load_config(root)
+    data = _load_narration(root)
+    lines = data["lines"]
+    voice = data.get("voice") or DEFAULT_VOICE
+    ids = {x["id"] for x in lines}
+    pick = set(audition) if audition else set(only) if only else None
+    for i in sorted(pick or ()):
+        if i not in ids:
+            raise ProjectError(f"unknown line id {i} (not in {NARRATION_FILE})")
+    todo = [x for x in lines if pick is None or x["id"] in pick]
+    if audition and not voices:
+        raise ProjectError("--audition needs --voices")
+    for v in (voices if audition else [voice]):
+        if v not in VOICES:
+            raise ProjectError(f"unknown voice {v}. Choose from: {', '.join(VOICES)}")
+
+    vo = root / VO_DIR
+    takes_path = vo / "takes.json"
+    try:
+        takes = json.loads(takes_path.read_text(encoding="utf-8")) if takes_path.exists() else {}
+    except ValueError:
+        raise ProjectError(f"{VO_DIR}/takes.json is not valid JSON; fix or remove it") from None
+    price = cfg.prices["tts_per_s"]
+
+    def have(x):
+        return (vo / f"{x['id']}.wav").exists() and takes.get(x["id"], {}).get("text_sha1") == line_hash(x)
+
+    if dry_run:
+        est, ids_out = [], []
+        print(f"model {cfg.models['tts']}, voice {voice}")
+        for x in todo:
+            w = len(x["text"].split())
+            s = w / WPS
+            state = "have" if have(x) and not force else "todo"
+            print(f"{x['id']} [{x.get('shot', '')}] {w:3d} words ~{s:4.1f}s {state}  {x['text']}")
+            if audition:
+                est.append((f"{x['id']} x {len(voices)} voices", s * price * len(voices)))
+                ids_out.append(x["id"])
+            elif state == "todo":
+                est.append((x["id"], s * price))
+                ids_out.append(x["id"])
+        print(spend.format_estimate(est))
+        return ids_out
+
+    style = read_style(root)
+    if tts is None:
+        from story_shorts.backends import tts_backend_for
+
+        tts = tts_backend_for(cfg, root)
+
+    if audition:
+        out_dir = vo / "audition"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        done = []
+        for v in voices:
+            for x in todo:
+                dst = out_dir / f"{v}_{x['id']}.wav"
+                usd = tts.speak(x["text"], v, line_style(style, x), dst)
+                spend.record(root, "narrate", x["id"], usd, f"audition {v}")
+                print(f"{v}_{x['id']}: {wav_seconds(dst):.2f}s")
+                done.append(x["id"])
+        return done
+
+    vo.mkdir(parents=True, exist_ok=True)
+    recorded, total = [], 0.0
+    for x in todo:
+        i, wav = x["id"], vo / f"{x['id']}.wav"
+        old = takes.get(i)
+        if have(x) and not force:
+            note = f" (existing take used voice {old['voice']})" if old.get("voice") != voice else ""
+            print(f"{i}: skipped, up to date{note}")
+            continue
+        if wav.exists() and not old and not force:
+            raise ProjectError(f"{i}: {VO_DIR}/{i}.wav exists with no takes.json entry; use --force to replace it")
+        part = wav.with_name(wav.name + ".part.wav")
+        try:
+            usd = tts.speak(x["text"], voice, line_style(style, x), part)
+        except ProjectError:
+            raise
+        except Exception as e:
+            raise ProjectError(f"{i}: {e}") from None
+        dur = wav_seconds(part)
+        if dur <= 0:
+            part.unlink(missing_ok=True)
+            raise ProjectError(f"{i}: the audio is empty")
+        os.replace(part, wav)
+        warn = duration_warning(dur, x["text"], x.get("delivery"))
+        if warn:
+            print(f"WARNING {i}: {warn}", file=sys.stderr)
+        takes[i] = {"voice": voice, "model": cfg.models["tts"], "text_sha1": line_hash(x),
+                    "dur_s": round(dur, 2), "cost_usd": usd}
+        _save_atomic(takes_path, json.dumps(takes, indent=2))
+        spend.record(root, "narrate", i, usd, f"{voice}, {dur:.2f}s")
+        total += usd
+        recorded.append(i)
+        print(f"{i}: {dur:.2f}s, ~US${usd:.4f} ({voice})")
+    print(f"total ~US${total:.4f}")
+    return recorded
+
+
+def _ids(s: "str | None") -> "list[str] | None":
+    return [p.strip() for p in s.split(",") if p.strip()] if s else None
+
+
+def register(sub) -> None:
+    p = sub.add_parser("narrate", help="Record the narration lines with Gemini TTS into 06_edit/vo/.")
+    p.add_argument("--only", help="comma-separated line ids")
+    p.add_argument("--force", action="store_true", help="re-record lines that already have a WAV")
+    p.add_argument("--dry-run", action="store_true", help="list lines, words and the estimated cost; no API call")
+    p.add_argument("--audition", help='line ids to try in several voices, e.g. "N01,N05"')
+    p.add_argument("--voices", help='voices for --audition, e.g. "Sulafat,Achird,Kore"')
+
+
+def run(args) -> int:
+    run_narrate(find_root(), only=_ids(args.only), force=args.force, dry_run=args.dry_run,
+                audition=_ids(args.audition), voices=_ids(args.voices))
+    return 0

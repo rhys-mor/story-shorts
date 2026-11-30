@@ -1,0 +1,66 @@
+# Credits
+
+The `composition` and `transitions` skills credit their sources (timtsung, iart-ai; calesthio) in
+[skills/composition/CREDITS.md](skills/composition/CREDITS.md) and
+[skills/transitions/CREDITS.md](skills/transitions/CREDITS.md).
+
+## hooks/run-hook.cmd
+
+Copied from the superpowers plugin (https://github.com/obra/superpowers), MIT licence.
+
+MIT License
+
+Copyright (c) 2025 Jesse Vincent
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## skills/scenario-blender-expert, scenario-blender-animation, scenario-blender-lighting-rendering
+
+Copied unchanged from https://github.com/scenario-labs/skills (path `skills/dcc/blender/`) at commit
+`b1354d7893b63bc0667f6b4bcae0f0ee1eaac99d`, MIT licence. The three folders must stay side by side under
+these names, because the specialist scripts import the lead skill's `bx_*` scripts.
+
+Those Blender skills were themselves ported from
+[edemaistre/blender-expert-skills](https://github.com/edemaistre/blender-expert-skills) (v0.1), as the
+scenario-labs Blender README credits. That repository has no licence file (the GitHub API reports its `license` as
+null, checked 2026-11-30); scenario-labs ships the port under the MIT licence below.
+
+MIT License
+
+Copyright (c) 2026 Scenario Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## skills/storycraft
+
+Adapted from the `storycraft` skill in https://github.com/mblode/video-studio (path `skills/storycraft/`) at
+commit `86fd18d89773a4b890da80755beacaa8b4c4d01f`, MIT licence. This is not a byte-identical copy: the
+stages tied to tools we do not ship (video prompt assembly, the `vs` CLI, image prompts, the style bible and
+shot list documents) were removed, the remaining references were reworded for story-shorts, and the pacing and
+audit sections were rewritten to our shot-based workflow. The craft content (Story Spine, want vs need,
+theme as an argument, beat sheet audits, narration voice) is kept.
+
+The Pixar story rules in `story-principles.md` are Emma Coats's "22 rules of storytelling", written while she
+was at Pixar. The theme and structure notes are distilled from Craig Mazin's Scriptnotes episodes and Tom
+Vaughan, as the upstream file credits.
+
+Emma Coats's rules are summarised from her own text and are not covered by the MIT licence below. The Story Spine
+is credited to Kenn Adams.
+
+MIT License
+
+Copyright (c) 2026 Matthew Blode
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

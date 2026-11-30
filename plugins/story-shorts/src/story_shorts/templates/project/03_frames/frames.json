@@ -1,0 +1,4 @@
+{
+  "variables_from": "02_references/refs.json",
+  "jobs": []
+}

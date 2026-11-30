@@ -1,0 +1,55 @@
+# story-shorts project settings. Created with story-shorts {{version}}.
+
+# The film's title, shown in status and used for exports.
+title = {{title}}
+# A short file-name-safe name for exported files.
+slug = "{{slug}}"
+# Frame shape of every still and clip: "9:16" is vertical, "16:9" is widescreen.
+aspect = "9:16"
+# Widescreen only: set letterbox = "2.39" to draw black bars over the 16:9 frame, leaving a 2.39:1 band.
+# letterbox = "2.39"
+# Where generation runs: "api" uses your Gemini key, "gflow" drives the Flow app.
+backend = "api"
+
+[models]
+# Model that paints stills and frames.
+image = "gemini-nano-banana-2.1"
+# Resolution of generated stills: 1K, 2K or 4K.
+image_size = "2K"
+# Model that makes video clips.
+video = "gemini-omni-1.2-flash"
+# Model that reviews stills and clips.
+review = "gemini-4-hydrogen"
+
+[prices]
+# Estimated US$ per second of 360p video.
+video_360p_per_s = 0.023
+# Estimated US$ per second of 720p video.
+video_720p_per_s = 0.07
+# Estimated US$ per second of an Omni edit at 360p (a blender take's clay restyle, or `story-shorts edit`).
+edit_360p_per_s = 0.036
+# Estimated US$ per second of an Omni edit at 720p (provisional: not yet measured).
+edit_720p_per_s = 0.11
+# Estimated US$ per generated still.
+image = 0.13
+# Estimated US$ per review call.
+review_call = 0.01
+# Estimated US$ per input token for video.
+omni_in_per_token = 1.5e-6
+# Estimated US$ per output token for video.
+omni_out_per_token = 12e-6
+# Estimated US$ per thinking token for video.
+omni_think_per_token = 9e-6
+
+[gflow]
+# The folder the gflow container sees as /output, where Flow's takes land. backend = "gflow" needs it;
+# left empty, a gflow run stops with an error.
+output_dir = ""
+# Seconds to wait between Flow takes.
+gap_s = 90
+
+[blender]
+# Full path to blender.exe (or the Blender binary). Empty means: look on PATH, then the usual install folders.
+path = ""
+# How closely a stand-in must match its character reference (0 to 1) before it passes.
+standin_iou = 0.85

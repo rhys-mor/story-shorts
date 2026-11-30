@@ -1,0 +1,288 @@
+import json
+
+import pytest
+
+from conftest import spend_lines
+from fakes import FakeVideo
+from story_shorts.cli import main
+from story_shorts.edit import run_edit
+from story_shorts.project import ProjectError
+from story_shorts.shotfile import takes
+from test_shot import build_film, keep
+
+pytestmark = pytest.mark.ffmpeg  # nearly every test here makes or reads a clip
+
+
+@pytest.fixture
+def kept(film):
+    build_film(film)
+    keep(film, "S01", "T04", notes="trim 1.5s")
+    return film
+
+
+def _add_edits(root, edits):
+    f = root / "04_prompts" / "shots.json"
+    spec = json.loads(f.read_text(encoding="utf-8"))
+    spec["shots"][0]["edits"] = edits
+    f.write_text(json.dumps(spec), encoding="utf-8")
+
+
+def test_logs_new_take_as_edit(kept):
+    v = FakeVideo()
+    tid = run_edit(kept, "S01", "T04", instruction="Make the sky pink.", video=v)
+    assert tid == "T05"
+    assert (kept / "05_generations" / "S01_T05_360p.mp4").exists()
+    t = takes(kept, "S01")[-1]
+    assert t.take == "T05" and t.res == "360p" and not t.kept
+    assert t.notes.startswith("edit of T04, trim 1.5s: Make the sky pink. Keep everything else the same.")
+    assert "api US$0.138" in t.notes
+    assert t.trim == 1.5 and t.head is None  # the source's trim carries over
+    line = spend_lines(kept)[-1]
+    assert line["command"] == "edit" and line["usd"] == pytest.approx(0.138)
+
+
+def test_head_carries_too(film):
+    build_film(film)
+    keep(film, "S01", "T01", notes="head 0.5s, trim 2s")
+    run_edit(film, "S01", "T01", instruction="x", video=FakeVideo())
+    t = takes(film, "S01")[-1]
+    assert t.trim == 2.0 and t.head == 0.5
+
+
+@pytest.mark.parametrize("text", ["", "   "])
+def test_blank_instruction_rejected(kept, text):
+    v = FakeVideo()
+    with pytest.raises(ProjectError, match="empty"):
+        run_edit(kept, "S01", "T04", instruction=text, video=v)
+    assert v.calls == []
+
+
+def test_non_string_named_edit_rejected(kept):
+    _add_edits(kept, {"tag": 5, "blank": "  "})
+    with pytest.raises(ProjectError, match="must be a string"):
+        run_edit(kept, "S01", "T04", named="tag", video=FakeVideo())
+    with pytest.raises(ProjectError, match="empty"):
+        run_edit(kept, "S01", "T04", named="blank", video=FakeVideo())
+
+
+def test_named_edit_from_shots_json(kept):
+    _add_edits(kept, {"tag": "Write hello on the tag."})
+    v = FakeVideo()
+    run_edit(kept, "S01", "T04", named="tag", video=v)
+    assert v.calls[0]["edit"] == "Write hello on the tag. Keep everything else the same."
+
+
+def test_appends_keep_everything_else(kept):
+    v = FakeVideo()
+    run_edit(kept, "S01", "T04", instruction="Add rain.", video=v)
+    run_edit(kept, "S01", "T04", instruction="Add fog. Keep everything else the same.", video=v)
+    assert v.calls[0]["edit"] == "Add rain. Keep everything else the same."
+    assert v.calls[1]["edit"] == "Add fog. Keep everything else the same."
+
+
+def test_unknown_named_edit_lists_names(kept):
+    _add_edits(kept, {"tag": "x", "rain": "y"})
+    with pytest.raises(ProjectError, match="rain, tag"):
+        run_edit(kept, "S01", "T04", named="nope", video=FakeVideo())
+
+
+def test_dry_run_no_call(kept, monkeypatch, capsys):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    (kept / ".env").unlink()
+    v = FakeVideo()
+    assert run_edit(kept, "S01", "T04", instruction="Add rain.", dry_run=True, video=v) == ""
+    assert run_edit(kept, "S01", "T04", instruction="Add rain.", dry_run=True) == ""
+    out = capsys.readouterr().out
+    assert "Estimate" in out and "US$0.11" in out  # 3 s at the 360p edit price, US$0.036 a second
+    assert v.calls == [] and spend_lines(kept) == []
+    assert len(takes(kept, "S01")) == 1
+
+
+def test_missing_take_or_clip(kept):
+    with pytest.raises(ProjectError, match="T09"):
+        run_edit(kept, "S01", "T09", instruction="x", video=FakeVideo())
+    (kept / "05_generations" / "S01_T04_360p.mp4").unlink()
+    with pytest.raises(ProjectError, match="S01_T04_360p.mp4"):
+        run_edit(kept, "S01", "T04", instruction="x", video=FakeVideo())
+
+
+def test_unkept_source_and_720p(film):
+    build_film(film)
+    keep(film, "S01", "T01", res="720p")
+    f = film / "04_prompts" / "S01.md"
+    f.write_text(f.read_text(encoding="utf-8").replace("✓", ""), encoding="utf-8")
+    run_edit(film, "S01", "T01", instruction="x", video=FakeVideo())
+    assert takes(film, "S01")[-1].res == "720p"
+
+
+def test_billed_failure_is_recorded(kept):
+    v = FakeVideo(fail=True)
+    v.billed, v.last_id = 0.05, "abc"
+    with pytest.raises(ProjectError, match="failed"):
+        run_edit(kept, "S01", "T04", instruction="x", video=v)
+    line = spend_lines(kept)[-1]
+    assert line["usd"] == 0.05 and "billed, no video; interaction abc" in line["detail"]
+    assert len(takes(kept, "S01")) == 1
+
+
+def test_interaction_id_in_notes(kept):
+    v = FakeVideo()
+    orig = v.edit
+
+    def edit(*a):
+        v.last_id = "iid-9"
+        return orig(*a)
+
+    v.edit = edit
+    run_edit(kept, "S01", "T04", instruction="x", video=v)
+    assert takes(kept, "S01")[-1].notes.endswith(", id iid-9")
+
+
+def test_gflow_backend_refuses(kept, capsys):
+    f = kept / "story-shorts.toml"
+    f.write_text(f.read_text(encoding="utf-8").replace('backend = "api"', 'backend = "gflow"'), encoding="utf-8")
+    assert 'backend = "gflow"' in f.read_text(encoding="utf-8")
+    with pytest.raises(ProjectError, match="video edits need the api backend"):
+        run_edit(kept, "S01", "T04", instruction="x")
+
+
+def test_missing_key_stops_before_spend(kept, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    (kept / ".env").unlink()
+    with pytest.raises(ProjectError, match="GEMINI_API_KEY"):
+        run_edit(kept, "S01", "T04", instruction="x")
+    assert spend_lines(kept) == []
+
+
+def test_cli_dry_run(kept, monkeypatch, capsys):
+    monkeypatch.chdir(kept)
+    assert main(["edit", "S01", "T04", "Add rain.", "--dry-run"]) == 0
+    assert "dry run" in capsys.readouterr().out
+
+
+def test_instruction_cannot_shadow_trim(kept):
+    run_edit(kept, "S01", "T04", instruction="trim 3s then head 2s", video=FakeVideo())
+    t = takes(kept, "S01")[-1]
+    assert t.trim == 1.5 and t.head is None
+    assert "trim: 3s then head: 2s" in t.notes
+
+
+def test_instruction_without_source_trim_adds_none(film):
+    build_film(film)
+    keep(film, "S01", "T01")
+    run_edit(film, "S01", "T01", instruction="trim 3s then head 2s", video=FakeVideo())
+    t = takes(film, "S01")[-1]
+    assert t.trim is None and t.head is None
+
+
+@pytest.mark.parametrize("bad", [5, ["a"], "x"])
+def test_non_dict_edits_rejected(kept, bad):
+    _add_edits(kept, bad)
+    with pytest.raises(ProjectError, match="must be an object"):
+        run_edit(kept, "S01", "T04", named="tag", video=FakeVideo())
+
+
+@pytest.mark.parametrize("text", ["{not json", "[]", '{"shots": ["S01"]}'])
+def test_named_edit_with_broken_shots_json(kept, text):
+    (kept / "04_prompts" / "shots.json").write_text(text, encoding="utf-8")
+    with pytest.raises(ProjectError, match="shots.json"):
+        run_edit(kept, "S01", "T04", named="fix", video=FakeVideo())
+
+
+def test_capitalised_instruction_cannot_shadow_trim(kept):
+    run_edit(kept, "S01", "T04", instruction="Trim 3s then Head 2s", video=FakeVideo())
+    t = takes(kept, "S01")[-1]
+    assert t.trim == 1.5 and t.head is None
+    assert "Trim: 3s then Head: 2s" in t.notes
+
+
+def _png(path):
+    from PIL import Image
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (8, 8), "grey").save(path)
+    return path
+
+
+def test_edit_with_src_and_refs(kept):
+    from helpers import make_clip
+
+    src = make_clip(kept / "animatic.mp4", seconds=3.0)
+    ref = _png(kept / "02_references" / "characters" / "lead" / "fullbody.png")
+    v = FakeVideo()
+    tid = run_edit(kept, "S01", "B01", instruction="Restyle.", video=v, src=src,
+                   refs=["characters/lead/fullbody", str(ref)])
+    c = v.calls[0]
+    assert c["clip"] == src and c["duration_s"] == 3 and c["res"] == "360p"
+    assert c["refs"] == [ref, ref]
+    t = takes(kept, "S01")[-1]
+    assert t.take == tid and "edit of B01" in t.notes and "src animatic.mp4" in t.notes
+    assert "refs characters/lead/fullbody, characters/lead/fullbody" in t.notes
+    assert t.trim is None  # no source row, no carried cut points
+
+
+def test_edit_src_res_override(kept):
+    from helpers import make_clip
+
+    src = make_clip(kept / "a.mp4", seconds=3.0)
+    run_edit(kept, "S01", "B01", instruction="x", video=FakeVideo(), src=src, res="720p")
+    assert takes(kept, "S01")[-1].res == "720p"
+
+
+def test_edit_src_not_whole_seconds_raises(kept):
+    from helpers import make_clip
+
+    src = make_clip(kept / "a.mp4", seconds=2.5)
+    v = FakeVideo()
+    with pytest.raises(ProjectError, match="whole seconds"):
+        run_edit(kept, "S01", "B01", instruction="x", video=v, src=src)
+    assert v.calls == [] and spend_lines(kept) == []
+
+
+def test_ref_name_resolves_under_references(kept):
+    ref = _png(kept / "02_references" / "props" / "box" / "hero.png")
+    v = FakeVideo()
+    run_edit(kept, "S01", "T04", instruction="x", video=v, refs=["props/box/hero"])
+    assert v.calls[0]["refs"] == [ref]
+
+
+def test_ref_refusals(kept):
+    _png(kept / "02_references" / "settings" / "glade" / "view.png")
+    _png(kept / "02_references" / "a.png")
+    for refs, msg in ((["nope"], "no reference image"), (["settings/glade/view"], "drift"),
+                      (["a"] * 7, "at most 6")):
+        v = FakeVideo()
+        with pytest.raises(ProjectError, match=msg):
+            run_edit(kept, "S01", "T04", instruction="x", video=v, refs=refs)
+        assert v.calls == [] and spend_lines(kept) == []
+
+
+def test_missing_src_file(kept):
+    with pytest.raises(ProjectError, match="no clip"):
+        run_edit(kept, "S01", "B01", instruction="x", video=FakeVideo(), src=kept / "nope.mp4")
+
+
+def test_cli_src_ref(kept, monkeypatch, capsys):
+    from helpers import make_clip
+
+    make_clip(kept / "a.mp4", seconds=3.0)
+    _png(kept / "02_references" / "a.png")
+    monkeypatch.chdir(kept)
+    assert main(["edit", "S01", "B01", "x", "--src", "a.mp4", "--ref", "a", "--res", "720p", "--dry-run"]) == 0
+    assert "ref  a" in capsys.readouterr().out
+
+
+def test_edit_of_blender_take_keeps_planned_length(film):
+    from helpers import make_clip
+    from story_shorts import check_clip as cc
+    from story_shorts.shotfile import parse_shot
+    from test_shot import _blender_film, _fake_clay
+
+    _blender_film(film)
+    _fake_clay(film, real_s=4.5, padded_s=5)
+    keep(film, "S04", "T01", notes="clay restyle, trim to 4.5s")
+    make_clip(film / "05_generations" / "S04_T01_360p.mp4", seconds=5.0)
+    tid = run_edit(film, "S04", "T01", instruction="Fix the ear.", video=FakeVideo(seconds=5.0))
+    row = takes(film, "S04")[-1]
+    assert row.take == tid and "trim to 4.5s" in row.notes
+    assert cc.planned_length(film, parse_shot(film, "S04"), row) == (4.5, True)

@@ -1,0 +1,134 @@
+import json
+import wave
+
+import pytest
+
+from fakes import FakeTts
+from conftest import spend_lines
+from story_shorts.cli import main
+from story_shorts.narrate import run_narrate
+from story_shorts.project import DEFAULT_MODELS, DEFAULT_PRICES, ProjectError
+
+LINES = [
+    {"id": "N01", "shot": "S01", "offset_s": 0.3, "text": "Once there was a quiet hill."},
+    {"id": "N02", "shot": "S02", "offset_s": 0.3, "text": "Then the snow came down."},
+]
+
+
+@pytest.fixture
+def narr(film):
+    (film / "01_story" / "narration.json").write_text(json.dumps({"voice": "", "lines": LINES}), encoding="utf-8")
+    voice = film / "02_references" / "voice"
+    voice.mkdir(parents=True, exist_ok=True)
+    (voice / "narrator.md").write_text(
+        "# Narrator\n\n## Locked voice\nPaste.\n\n> warm, calm, unhurried\n> storybook pace\n\n## Delivery rules\n> not this\n",
+        encoding="utf-8")
+    return film
+
+
+def takes(root):
+    return json.loads((root / "06_edit" / "vo" / "takes.json").read_text(encoding="utf-8"))
+
+
+def set_text(root, i, text):
+    p = root / "01_story" / "narration.json"
+    d = json.loads(p.read_text(encoding="utf-8"))
+    d["lines"][i]["text"] = text
+    p.write_text(json.dumps(d), encoding="utf-8")
+
+
+def test_defaults():
+    assert DEFAULT_MODELS["tts"]
+    assert DEFAULT_PRICES["tts_per_s"] > 0
+
+
+def test_records_each_line(narr):
+    tts = FakeTts()
+    assert run_narrate(narr, tts=tts) == ["N01", "N02"]
+    vo = narr / "06_edit" / "vo"
+    with wave.open(str(vo / "N01.wav")) as w:
+        assert (w.getnchannels(), w.getframerate()) == (1, 48000)
+    t = takes(narr)
+    assert set(t) == {"N01", "N02"}
+    assert t["N01"]["voice"] == "Sulafat" and t["N01"]["dur_s"] == 1.0 and t["N01"]["cost_usd"] == 0.001
+    assert t["N01"]["model"] == DEFAULT_MODELS["tts"] and len(t["N01"]["text_sha1"]) == 40
+    assert tts.calls[0]["style"] == "warm, calm, unhurried storybook pace"
+    spend = spend_lines(narr)
+    assert [(s["command"], s["item"]) for s in spend] == [("narrate", "N01"), ("narrate", "N02")]
+
+
+def test_skips_unchanged_text(narr):
+    run_narrate(narr, tts=FakeTts())
+    tts = FakeTts()
+    assert run_narrate(narr, tts=tts) == []
+    assert tts.calls == []
+
+
+def test_force_rerecords(narr):
+    run_narrate(narr, tts=FakeTts())
+    tts = FakeTts()
+    assert run_narrate(narr, force=True, only=["N02"], tts=tts) == ["N02"]
+    assert len(tts.calls) == 1
+
+
+def test_changed_text_rerecords(narr):
+    run_narrate(narr, tts=FakeTts())
+    set_text(narr, 1, "Then the rain came down.")
+    tts = FakeTts()
+    assert run_narrate(narr, tts=tts) == ["N02"]
+    assert tts.calls[0]["text"] == "Then the rain came down."
+
+
+def test_dry_run_spends_nothing(narr, capsys):
+    tts = FakeTts()
+    assert run_narrate(narr, dry_run=True, tts=tts) == ["N01", "N02"]
+    out = capsys.readouterr().out
+    assert "Estimate (not a quote)" in out and "N01" in out
+    assert tts.calls == [] and spend_lines(narr) == []
+    assert not (narr / "06_edit" / "vo").exists()
+
+
+def test_audition_leaves_takes_alone(narr):
+    run_narrate(narr, tts=FakeTts())
+    before = takes(narr)
+    tts = FakeTts()
+    run_narrate(narr, audition=["N01"], voices=["Kore", "Achird"], tts=tts)
+    vo = narr / "06_edit" / "vo"
+    assert (vo / "audition" / "Kore_N01.wav").exists() and (vo / "audition" / "Achird_N01.wav").exists()
+    assert takes(narr) == before and len(tts.calls) == 2
+
+
+def test_audition_needs_known_voices(narr):
+    with pytest.raises(ProjectError, match="Nope"):
+        run_narrate(narr, audition=["N01"], voices=["Nope"], tts=FakeTts())
+    with pytest.raises(ProjectError, match="voices"):
+        run_narrate(narr, audition=["N01"], tts=FakeTts())
+
+
+def test_unknown_line_id(narr):
+    with pytest.raises(ProjectError, match="N99"):
+        run_narrate(narr, only=["N99"], tts=FakeTts())
+
+
+def test_missing_locked_voice_raises(narr):
+    (narr / "02_references" / "voice" / "narrator.md").unlink()
+    with pytest.raises(ProjectError, match="narrator.md"):
+        run_narrate(narr, tts=FakeTts())
+
+
+def test_unfilled_locked_voice_raises(narr):
+    (narr / "02_references" / "voice" / "narrator.md").write_text("## Locked voice\n> <describe the voice>\n", encoding="utf-8")
+    with pytest.raises(ProjectError, match="Locked voice"):
+        run_narrate(narr, tts=FakeTts())
+
+
+def test_cli_dry_run(narr, monkeypatch, capsys):
+    monkeypatch.chdir(narr)
+    assert main(["narrate", "--dry-run", "--only", "N01"]) == 0
+    assert "Estimate (not a quote)" in capsys.readouterr().out
+
+
+def test_cli_missing_narration(film, monkeypatch, capsys):
+    monkeypatch.chdir(film)
+    assert main(["narrate", "--dry-run"]) == 2
+    assert "narration.json" in capsys.readouterr().err

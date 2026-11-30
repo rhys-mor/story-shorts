@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "story-shorts"
+dynamic = ["version"]
+description = "Make AI short films from a story: stills, clips, QC and cut."
+requires-python = ">=3.10"
+dependencies = [
+    "google-genai",
+    "pillow",
+    "numpy",
+    "opencv-python-headless",
+    "tomli; python_version < '3.11'",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[project.scripts]
+story-shorts = "story_shorts.cli:main"
+
+[tool.hatch.version]
+path = "src/story_shorts/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/story_shorts"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/README.md", "/CREDITS.md", "/pyproject.toml"]

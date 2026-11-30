@@ -1,0 +1,25 @@
+{
+  "_how_to": "Measure in cm. x runs right, y runs down; (0, 0) is the inside top-left corner, and the top wall is the far wall seen in establishing.png. Item kinds: rect, bed, hatch, bulb, circles; opening kinds: window, door. Every 'key' must appear in the Layout section of location.md. Add one camera for the establishing view, one for the reverse angle, and one for every start frame of a frames-route shot set in this room (label it with the shot id: S02, S04 ...). Build with: story-shorts refs --only <name>_plan",
+  "title": "<Location>: floor plan",
+  "room": {"width": 400, "depth": 500, "wall": 12},
+  "wall_names": {
+    "top": "Far wall",
+    "bottom": "Near wall",
+    "left": "Left wall",
+    "right": "Right wall"
+  },
+  "openings": [
+    {"wall": "top", "at": 200, "width": 100, "kind": "window", "key": "window", "label": "Window, 100 cm wide"},
+    {"wall": "bottom", "at": 80, "width": 90, "kind": "door", "key": "door", "label": "Door, 90 cm"}
+  ],
+  "guides": [],
+  "items": [
+    {"kind": "rect", "key": "table", "label": "Table 120 x 80, 75 high", "x": 140, "y": 200, "w": 120, "d": 80, "fill": "#a07a52"}
+  ],
+  "cameras": [
+    {"label": "C1 establishing", "x": 200, "y": 480, "aim": 0, "fov": 55, "color": "#2b6cb0"},
+    {"label": "C2 reverse", "x": 200, "y": 25, "aim": 180, "fov": 55, "color": "#d9822b"}
+  ],
+  "marks": [],
+  "check_text": "@02_references/settings/<name>/location.md#Layout"
+}

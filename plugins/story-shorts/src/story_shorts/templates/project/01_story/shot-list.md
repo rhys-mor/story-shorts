@@ -1,0 +1,18 @@
+# Shot List
+
+Stage 5. State the total length and shot count here. The camera turns this list into `04_prompts/shots.json`, the machine-readable version that sets the film's order, and the camera plan, `04_prompts/camera-plan.md`.
+
+- **Shot:** `S01`, `S02` and so on; a shot inserted later takes a suffix (`S03a`).
+- **Dur:** whole seconds, 3–15 s (3–10 s for a `frames` shot with both a start and an end frame). A narrated shot runs at least its `min_s` from `01_story/timing.json` (narrated films); a wordless shot takes its length from the pacing budget.
+- **Route:** `blender` (the default: a Blender clay pass restyled by Omni) for every shot that moves; `frames` (start frames) for walks and other travel on legs, still shots, close details and relit time-lapses.
+- **Voice:** the narration line ids (`N01`), or the script's type (`DLG`, `SOUND`, `NONE`).
+- **Camera:** size, angle and move in plain words.
+- **Transition:** into the next shot, planned with `story-shorts:transitions`. Write `hard cut` when it is one; any other names its reason and who builds it.
+- **Status:** where the shot is (clay approved, keeper picked, and so on).
+
+| Shot | Dur | Route | Location | Action | Voice | Camera | Transition | Sound | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| S01 | | blender | | | | | hard cut | | todo |
+
+## Notes
+Film-wide rules for the clip check (`continuity_rules` in `shots.json`): sizes, the only colours allowed for an accent, things that must never appear.

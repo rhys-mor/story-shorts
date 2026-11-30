@@ -1,0 +1,83 @@
+---
+name: storycraft
+description: Story craft for 30 to 90 second AI short films, drawn from Disney, Pixar (Emma Coats's 22 rules) and DreamWorks practice. Covers the logline, the story spine, what the character wants versus needs, theme and stakes, a beat sheet with a pacing budget, a setup and payoff audit, and the narration voice decision (wordless, atmospheric or essential). Use when the user asks for a logline, a wordless short, a story spine, want vs need, a beat sheet or pacing budget, a setup and payoff check, how to write narration, "is my story working", "fix the second act", "what's the theme", "the protagonist is passive" or "raise the stakes", and in the director's brief and script stages.
+---
+
+# Storycraft
+
+Story craft for a short film, so it moves someone before a single image is generated. It decides the WHAT and the WHY: structure, character, theme, stakes, pacing and the narration voice. The look, the camera and the edit belong to other roles.
+
+Credit: the Pixar rules are Emma Coats's. This skill is adapted from `storycraft` in mblode/video-studio (MIT); see the plugin's `CREDITS.md`.
+
+Read `references/story-principles.md` first for any story question. Then work in order, because each step commits something the next depends on: theme before beats, beats before script.
+
+## Workflow
+
+```text
+Storycraft progress:
+- [ ] Design the FINAL image first, then the throughline it proves (Pixar rule 7)
+- [ ] Logline: who wants what, what is in the way, what is at stake
+- [ ] Want vs need, and the flaw the want exposes
+- [ ] Central dramatic argument: one sentence someone could disagree with
+- [ ] Pick a structure (the Story Spine is usually enough for a short)
+- [ ] Narration voice: wordless, atmospheric or essential, in one named voice
+- [ ] Beat sheet: one row per shot, with a pacing budget
+- [ ] Audits: theme ladder, setup and payoff, object states, constraints
+- [ ] Script: narration and action text timed to the shots
+```
+
+Design the ending before the middle. A story that is not proven on paper is expensive to fix once clips exist, so run the beat sheet audits while a fix is still a re-typed row.
+
+## Pick a reference
+
+| Task | Read |
+| --- | --- |
+| Any story question: structure, character, theme, stakes, getting unstuck | `references/story-principles.md` |
+| Deciding the theme, or a structure will not hold | `references/theme-and-structure.md` |
+| Logline, throughline, final image, narration voice, scope | `references/treatment.md` |
+| One row per shot, the pacing budget, the setup and payoff audit | `references/beat-sheet.md` |
+| Narration lines, action text, an optional reading copy of the script | `references/screenplay.md` |
+
+## Deliver the story on the page
+
+Answer with the artifact, not an offer to make it later: the beat sheet rows with a duration and running time each, not "I can turn this into a table".
+
+- State the final image above the beat sheet, with one line on how the beats drive at it.
+- Name the narration voice (essential, atmospheric or wordless) and its budget: at most about 2 to 3 spoken words per second of clip, written as a word count per row or in total.
+- Stay on the story in the answer: no camera, lens, lighting or palette, which belong to the other roles, and no commands or tools the plugin does not have.
+
+## Wordless short
+
+Record "Wordless" as the voice decision and test it: would a viewer with the sound off still follow the want and the ending?
+
+- Design the final image first, then a tiny Story Spine of about 4 to 6 shots for 30 s, one want and no B story. Give every shot a duration that sums to the target, with the hook and the last image given room.
+- Carry the idea through one object traced as states (what it means in each row), so the meaning changes without a word of narration.
+- Put the theme in an action and the final image. Never on screen as text.
+- Sound effects and ambience carry what the picture cannot (off-screen, weight, time passing, a turn). Write what is heard in every row; do not invent voice-over.
+
+## Fixing a beat sheet
+
+Run the setup and payoff audit, then retype the changed rows in the same table, before any clip exists, with the total runtime unchanged. Offer to trace the planted object as states across the rows to check the fix.
+
+## Fit to the story-shorts stages
+
+- Stage 1, brief: the logline, the throughline, the final image, the length and the shot count (`treatment.md`).
+- Stage 1 also settles the narration voice (wordless, atmospheric or essential); stage 2's art designer records it in the voice file.
+- Stage 3, script: the beat sheet becomes the rows of `01_story/script.md`; the narration rules in `screenplay.md` set what each line may say.
+- Stage 4, narration: the lines are recorded (`story-shorts narrate`) and timed (`story-shorts timing`) before any picture; their timing sets each shot's length, clamped to 3 to 15 s clips.
+
+Keep the user's decisions in the director's own files. This skill gives the reasoning and the checks, and the director records the result.
+
+## Gotchas
+
+Common story failures, framed from Pixar's rules:
+
+- **Passive protagonist (rule 13).** A character things happen TO is poison. Give them an opinion and let them drive the beats.
+- **No stakes (rule 16).** If nothing is lost when they fail, the audience does not care. Name what is at risk and raise it each beat.
+- **Theme stated, not shown (rule 3).** Do not have a character or the narrator announce the point. Prove it through action and the final image, then rewrite to earn it.
+- **Coincidence solving the plot (rule 19).** Coincidence to get a character INTO trouble is fine; coincidence to get them OUT is cheating.
+- **The first idea (rule 12).** Discount the first, second and third thing that comes to mind. The obvious version is rarely the good one.
+- **Middle before ending (rule 7).** Writing the middle before the ending is locked is how shorts wander.
+- **Over-stuffed short (rule 5).** Simplify, combine characters, hop over detours. A one-minute film carries one clear idea, not three.
+- **Unpaid setups.** Every setup must pay off and every payoff must be set up. The setup and payoff audit in `beat-sheet.md` exists to catch this.
+- **Narration that repeats the picture.** If the line says what the shot already shows, cut the line.

@@ -1,0 +1,14 @@
+#!/usr/bin/env sh
+# SessionStart: in a story-shorts film folder (or any subfolder), tell Claude to load the director.
+dir=$PWD
+while :; do
+  if [ -f "$dir/story-shorts.toml" ]; then
+    printf 'This is a story-shorts film project at %s. Load the story-shorts:director skill before anything else, then run `story-shorts status`.\n' "$dir"
+    exit 0
+  fi
+  [ "$dir" = "/" ] && exit 0
+  parent=${dir%/*}
+  [ -z "$parent" ] && parent=/
+  [ "$parent" = "$dir" ] && exit 0
+  dir=$parent
+done

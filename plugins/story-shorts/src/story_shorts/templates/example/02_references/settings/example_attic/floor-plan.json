@@ -1,0 +1,38 @@
+{
+  "title": "Attic: floor plan",
+  "room": {"width": 320, "depth": 400, "wall": 12},
+  "wall_names": {
+    "top": "Far gable wall (window)",
+    "bottom": "Near gable wall (hatch)",
+    "left": "Left wall: roof slopes down",
+    "right": "Right wall: roof slopes down"
+  },
+  "openings": [
+    {"wall": "top", "at": 170, "width": 80, "kind": "window", "key": "window", "label": "Round window, 80 cm across, bottom edge 100 cm above floor"}
+  ],
+  "guides": [
+    {"from": [160, 0], "to": [160, 400], "label": "Roof ridge, 2.6 m high", "label_pos": 0.62},
+    {"from": [65, 0], "to": [65, 400], "label": "Ceiling 1.5 m", "label_pos": 0.4},
+    {"from": [255, 0], "to": [255, 400], "label": "Ceiling 1.5 m", "label_pos": 0.33}
+  ],
+  "items": [
+    {"kind": "rect", "key": "bookcase", "label": "Low bookcase, 90 cm high", "x": 70, "y": 0, "w": 250, "d": 30, "fill": "#a07a52"},
+    {"kind": "rect", "key": "trunk", "label": "Trunk 90 x 50, 50 high", "x": 125, "y": 36, "w": 90, "d": 50, "fill": "#6b4429"},
+    {"kind": "rect", "key": "shelves", "label": "Tall open shelves", "x": 0, "y": 40, "w": 30, "d": 220, "fill": "#a07a52"},
+    {"kind": "circles", "key": "floats", "label": "Glass floats, 18 cm", "d": 18, "at": [[45, 214], [50, 236], [68, 225], [268, 15], [292, 15]], "label_at": [80, 228], "fill": "#2f8f8a"},
+    {"kind": "bed", "key": "bed", "label": "Single bed 90 x 190", "x": 230, "y": 150, "w": 90, "d": 190, "head": "top"},
+    {"kind": "hatch", "key": "hatch", "label": "Floor hatch 70 x 70 + ladder", "x": 115, "y": 298, "w": 70, "d": 70},
+    {"kind": "bulb", "key": "bulb", "label": "Hanging bulb", "x": 160, "y": 200}
+  ],
+  "cameras": [
+    {"label": "C1 establishing / P3", "x": 205, "y": 386, "aim": 355, "fov": 55, "reach": 150, "color": "#2b6cb0"},
+    {"label": "C2 reverse", "x": 234, "y": 50, "aim": 185, "fov": 55, "reach": 150, "color": "#d9822b"},
+    {"label": "P2", "x": 150, "y": 228, "aim": 180, "fov": 60, "reach": 115, "color": "#2f855a"},
+    {"label": "P4", "x": 90, "y": 190, "aim": 36, "fov": 50, "reach": 110, "color": "#805ad5"},
+    {"label": "P6", "x": 178, "y": 232, "aim": 0, "fov": 45, "reach": 105, "color": "#b83280"}
+  ],
+  "marks": [
+    {"label": "Mira, scale view", "x": 240, "y": 102, "d": 35, "color": "#d9a62b"}
+  ],
+  "check_text": "@02_references/settings/example_attic/location.md#Layout"
+}

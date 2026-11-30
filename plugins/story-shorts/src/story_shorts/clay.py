@@ -1,0 +1,213 @@
+"""`story-shorts clay <shot>`: render a shot's value-coded clay pass, encode it, pad it to whole seconds and
+record it; clay approval.
+
+From the layout's blocking at `03_blender/shots/<shot>/<shot>.blend` and the greys in
+`03_blender/clay-values.json`, headless Blender renders one flat grey per element (render_clay.py) into
+`clay/frames/`. The drawings are encoded to H.264 at 24 fps, held two frames each on twos, then the last frame is
+held until the clip is whole seconds, because Omni only takes whole seconds. That padded `<shot>_clay.mp4` is
+what Omni receives; `clay.json` records its real length so the restyled take can be trimmed back to it.
+
+Approval hashes the mp4 (`approve <shot>:clay`). The clay is stale when the mp4's bytes differ from the approved
+ones; re-rendered identical pixels encode to identical bytes and stay approved.
+"""
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from story_shorts import blender, clay_values
+from story_shorts.approvals import _read_json, _sha256, _write_json
+from story_shorts.media import FPS, clip_frames, encode_images, pad_to_whole_seconds, require_ffmpeg
+from story_shorts.project import ProjectError, find_root, load_config
+
+SHOTS = "03_blender/shots"
+CLAY_RES = "720p"  # the top resolution; a 360p test take is made from the same clay
+SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "render_clay.py"
+GUIDE = (255, 64, 64)  # 2.39 guide lines on the contact sheet
+TILE_LONG = 240  # contact sheet tile, long side in pixels
+_SID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+@dataclass(frozen=True)
+class ClayPaths:
+    blend: Path
+    dir: Path
+    mp4: Path
+    json: Path
+    sheet: Path
+
+    @property
+    def frames(self) -> Path:
+        return self.dir / "frames"
+
+
+def clay_paths(root, sid: str) -> ClayPaths:
+    if not _SID.match(sid):
+        raise ProjectError(f"{sid!r} is not a shot id; use letters, digits, - and _ (for example S04)")
+    shot = Path(root) / SHOTS / sid
+    clay = shot / "clay"
+    return ClayPaths(shot / f"{sid}.blend", clay, clay / f"{sid}_clay.mp4", clay / "clay.json",
+                     clay / f"{sid}_clay_sheet.png")
+
+
+def _rel(root, path: Path) -> str:
+    try:
+        return Path(path).relative_to(root).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _load(root, p: ClayPaths) -> dict | None:
+    try:
+        return _read_json(p.json)
+    except ProjectError as e:
+        raise ProjectError(f"{_rel(root, p.json)}: {e}") from None
+
+
+# ---------------------------------------------------------------- state and approval
+
+def clay_state(root, sid: str) -> str:
+    """"missing" (no clay yet), "unapproved", "stale" (the mp4 changed since approval) or "approved"."""
+    p = clay_paths(root, sid)
+    data = _load(root, p)
+    digest = _sha256(p.mp4)
+    if data is None or digest is None:
+        return "missing"
+    if not data.get("approved_hash"):
+        return "unapproved"
+    return "approved" if digest == data["approved_hash"] else "stale"
+
+
+def stale_clay(root) -> list[str]:
+    """Shots whose clay changed after it was approved, sorted."""
+    shots = Path(root) / SHOTS
+    if not shots.is_dir():
+        return []
+    return sorted(d.name for d in shots.iterdir()
+                  if d.is_dir() and _SID.match(d.name) and (d / "clay" / "clay.json").is_file()
+                  and clay_state(root, d.name) == "stale")
+
+
+def approve_clay(root, sid: str) -> str:
+    """Record the sha256 of the clay mp4 as approved in clay.json."""
+    p = clay_paths(root, sid)
+    data = _load(root, p)
+    digest = _sha256(p.mp4)
+    if data is None or digest is None:
+        raise ProjectError(f"{sid} has no clay yet; run story-shorts clay {sid}")
+    if data.get("sha256") and digest != data["sha256"]:
+        raise ProjectError(f"{_rel(root, p.mp4)} changed after the clay render, so clay.json no longer describes it; "
+                           f"run story-shorts clay {sid} again")
+    data["approved_hash"] = digest
+    _write_json(p.json, data)
+    return f"approved {sid}:clay: {_rel(root, p.mp4)}"
+
+
+# ---------------------------------------------------------------- render
+
+def contact_sheet(images, out: Path, *, letterbox: str | None = None) -> Path:
+    """Every drawing as a labelled tile; 2.39 guide lines on each tile when the film is letterboxed."""
+    images = [Path(i) for i in images]
+    with Image.open(images[0]) as first:
+        w, h = first.size
+    scale = TILE_LONG / max(w, h)
+    tw, th = round(w * scale), round(h * scale)
+    cols = 12 if h > w else 8
+    rows = -(-len(images) // cols)
+    sheet = Image.new("RGB", (cols * tw, rows * th), (16, 16, 16))
+    draw = ImageDraw.Draw(sheet)
+    bar = round((th - tw / 2.39) / 2) if letterbox else 0
+    for i, path in enumerate(images):
+        x, y = (i % cols) * tw, (i // cols) * th
+        with Image.open(path) as im:
+            sheet.paste(im.convert("RGB").resize((tw, th), Image.LANCZOS), (x, y))
+        if bar > 0:
+            draw.line([(x, y + bar), (x + tw - 1, y + bar)], fill=GUIDE)
+            draw.line([(x, y + th - 1 - bar), (x + tw - 1, y + th - 1 - bar)], fill=GUIDE)
+        draw.text((x + 3, y + 3), path.stem.split("_")[-1].lstrip("0") or "0", fill=(255, 220, 0))
+    sheet.save(out)
+    return Path(out)
+
+
+def _clear_frames(frames: Path) -> None:
+    if frames.is_dir():
+        for old in [*frames.glob("clay_*.png"), frames / "render.json"]:
+            old.unlink(missing_ok=True)
+
+
+def run_clay(root, sid: str, *, ones: bool = False, runner=None) -> Path:
+    """Render, encode, pad and record the clay of shot `sid`; returns the padded mp4."""
+    root = Path(root)
+    p = clay_paths(root, sid)
+    if not p.blend.is_file():
+        raise ProjectError(f"{_rel(root, p.blend)} not found; block the shot in Blender first")
+    values = root / clay_values.VALUES
+    problems = clay_values.check_spec(clay_values.load(values))
+    if problems:
+        raise ProjectError(f"{clay_values.VALUES}: " + "; ".join(problems))
+    cfg = load_config(root)
+    require_ffmpeg()  # before a render that can take minutes
+    _clear_frames(p.frames)
+    args = ["--out", p.frames.resolve(), "--aspect", cfg.aspect, "--res", CLAY_RES, "--values", values.resolve()]
+    if ones:
+        args.append("--ones")
+    kw = {} if runner is None else {"runner": runner}
+    code = blender.run_blender(root, SCRIPT, p.blend.resolve(), args, **kw)
+    if code != 0:
+        raise ProjectError(f"the clay render of {sid} failed (Blender exit code {code}); see Blender's message above")
+    info = _read_json(p.frames / "render.json")
+    images = sorted(p.frames.glob("clay_*.png"))
+    if info is None or not images:
+        raise ProjectError(f"the clay render of {sid} wrote no drawings to {_rel(root, p.frames)}")
+    frames = int(info["frames"])
+    real, new = p.dir / f"{sid}_clay_real.mp4", p.dir / f"{sid}_clay_new.mp4"
+    try:  # encode beside the old clay and swap at the end, so a failed encode leaves approved clay untouched
+        encode_images(images, real, hold=int(info["step"]), frames=frames)
+        encoded = clip_frames(real)
+        if encoded != frames:
+            raise ProjectError(f"the clay of {sid} encoded to {encoded} frames, not {frames}")
+        real_s, padded_s = pad_to_whole_seconds(real, new)
+        try:
+            os.replace(new, p.mp4)
+        except OSError as e:  # Windows: the old clay is open in a player
+            raise ProjectError(f"could not replace {_rel(root, p.mp4)} ({e}); close anything that has it open "
+                               "and run the clay command again") from None
+    finally:
+        real.unlink(missing_ok=True)
+        new.unlink(missing_ok=True)
+    contact_sheet(images, p.sheet, letterbox=cfg.letterbox)
+    old = _load(root, p) or {}
+    data = {"shot": sid, "real_s": real_s, "padded_s": padded_s, "fps": FPS, "frames": frames,
+            "renderer": info["renderer"], "lighting": info.get("lighting", "studio"), "sha256": _sha256(p.mp4)}
+    if old.get("approved_hash"):
+        data["approved_hash"] = old["approved_hash"]
+    _write_json(p.json, data)
+    return p.mp4
+
+
+# ---------------------------------------------------------------- CLI
+
+def register(sub) -> None:
+    p = sub.add_parser("clay", help="Render a shot's value-coded clay pass from its Blender blocking (free, headless).")
+    p.add_argument("shot", help="the shot id, e.g. S04 (renders 03_blender/shots/S04/S04.blend)")
+    p.add_argument("--ones", action="store_true", help="render every frame, for fast action (default: on twos)")
+
+
+def run(args) -> int:
+    root = find_root()
+    mp4 = run_clay(root, args.shot, ones=args.ones)
+    p = clay_paths(root, args.shot)
+    data = _read_json(p.json) or {}
+    print(f"Clay {args.shot}: {_rel(root, mp4)} ({data.get('real_s', 0):.2f} s, padded to {data.get('padded_s')} s; "
+          f"{data.get('renderer')}, {data.get('lighting')} lighting, on {'ones' if args.ones else 'twos'})")
+    print(f"Contact sheet: {_rel(root, p.sheet)}")
+    state = clay_state(root, args.shot)
+    if state == "approved":
+        print("Identical to the approved clay: still approved.")
+    else:
+        if state == "stale":
+            print("This replaces approved clay; it needs approving again.")
+        print(f"Check the sheet against the camera plan; after the user's yes: story-shorts approve {args.shot}:clay")
+    return 0
